@@ -10,6 +10,13 @@ import { emitEvent } from "./control/events.js";
  * otherwise). Once that time has passed, the room's run is started, at most
  * once a day.
  *
+ * A schedule may also carry a list of days, {"daily_at": "08:00", "days": [5]}:
+ * the days of the week it runs on, 1 for Monday to 7 for Sunday, again in the
+ * tenant's time zone. With no list it runs every day, as before. A list that
+ * is not a list of whole numbers from 1 to 7 means the room is never started:
+ * a mistake in it can stop a run, and can never turn "Fridays" into "daily".
+ * A day that was missed (the runner was down) is not made up on another day.
+ *
  * "At most once" is kept in the database, not in memory: before trying to
  * start a run the scheduler writes one "scheduled" event for that room and
  * day, under a lock. A runner that restarts, or two that overlap, find the
@@ -63,7 +70,8 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
     const due = await db.tx(tenantId, async (tx) => {
       await lock(tx, "scheduler", tenantId);
       const local = (await tx.query(
-        `select to_char(($1::timestamptz) at time zone timezone, 'HH24:MI') as time, (($1::timestamptz) at time zone timezone)::date::text as day, timezone
+        `select to_char(($1::timestamptz) at time zone timezone, 'HH24:MI') as time, (($1::timestamptz) at time zone timezone)::date::text as day, timezone,
+                extract(isodow from (($1::timestamptz) at time zone timezone))::int as weekday
            from tenants where tenant_id = wh_tenant()`,
         [now],
       )).rows[0];
@@ -78,6 +86,12 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
       for (const room of rooms.rows) {
         const at = room.value?.daily_at;
         if (room.value?.live !== true || typeof at !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(at) || local.time < at) continue;
+        // The optional list of days. Present and not valid: never run. Present and valid: only on those days.
+        const days: unknown = room.value?.days;
+        if (days !== undefined) {
+          const valid = Array.isArray(days) && days.length > 0 && days.every((d) => Number.isInteger(d) && d >= 1 && d <= 7);
+          if (!valid || !(days as number[]).includes(Number(local.weekday))) continue;
+        }
         const done = await tx.query(
           `select 1 from events
             where type = 'scheduled' and business_id = $1 and department = $2
