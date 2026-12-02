@@ -13,6 +13,7 @@ const ALL_TABLES = [
   "queue_items", "notifications", "devices", "public_feed", "outputs",
   "prospects", "prospect_events", "suppressions", "fetched_pages", "prospect_competitors", "search_coverage", "enquiries",
   "call_outcomes", "followups", "owner_put_backs", "plans", "instructions", "instruction_updates",
+  "properties", "property_decisions", "property_messages", "property_letters",
 ];
 
 /** Two tenants, each with rows in every table. */
@@ -76,6 +77,13 @@ async function fill(w) {
   await h.admin.query(`insert into plans (tenant_id, business_id, prospect_id, trigger, body) values ($1, $2, $3, 'asked', 'fixture plan')`, [...t, one]);
   const said = await h.admin.query(`insert into instructions (tenant_id, said) values ($1, 'fixture instruction') returning instruction_id`, [w.tenantId]);
   await h.admin.query(`insert into instruction_updates (tenant_id, instruction_id, status, by_kind) values ($1, $2, 'reading', 'system')`, [w.tenantId, said.rows[0].instruction_id]);
+  // The Property room (0023). Made-up houses on made-up streets.
+  const house = (await h.admin.query(
+    `insert into properties (tenant_id, business_id, address, postcode, address_key, market, price, price_kind, sheet, list_version)
+     values ($1, $2, '1 Fixture Row', 'ZZ9 9ZZ', '1 fixture row zz99zz', 'off', 100000, 'its value today', '{}', 'fixture') returning property_id`, t)).rows[0].property_id;
+  await h.admin.query(`insert into property_decisions (tenant_id, business_id, property_id, decision, reason, member_id) values ($1, $2, $3, 'pass', 'fixture reason', $4)`, [...t, house, w.ownerId]);
+  await h.admin.query(`insert into property_messages (tenant_id, business_id, property_id, kind, subject, body, created_by) values ($1, $2, $3, 'enquire', 'fixture subject', 'fixture body', $4)`, [...t, house, w.ownerId]);
+  await h.admin.query(`insert into property_letters (tenant_id, business_id, property_id, body, created_by) values ($1, $2, $3, 'fixture letter', $4)`, [...t, house, w.ownerId]);
 }
 
 before(async () => {
@@ -278,6 +286,32 @@ test("nobody can delete from the log, and the UI role cannot write actions or ma
      values ($1, $2, $3, 'data', 'dummy.action', 'ui-key', 4, '{}', 'x', 'c', 0, false)`, [t, a.businessId, randomUUID()]);
 });
 
+test("the Property room's tables: an individual can only be written to by post, nothing is deleted, and the database holds the rules on recipients and dry run", async () => {
+  const t = a.tenantId;
+  // No column anywhere in the letters table that could hold an email address or a telephone number.
+  const columns = (await rows(h, "select column_name from information_schema.columns where table_schema = 'public' and table_name = 'property_letters'")).map((r) => r.column_name);
+  assert.ok(columns.includes("owner_address"));
+  assert.deepEqual(columns.filter((c) => /mail|phone|tel|mobile|sms|whatsapp/i.test(c)), [], "property_letters has no email or telephone column");
+  for (const db of [h.gatewayDb, h.uiDb]) {
+    for (const table of ["properties", "property_decisions", "property_messages", "property_letters"]) await denied(db, t, `delete from ${table}`);
+  }
+  // A decision is never changed; the UI's role writes none of it.
+  await denied(h.gatewayDb, t, "update property_decisions set reason = 'rewritten'");
+  await denied(h.gatewayDb, t, "update properties set address = 'somewhere else'");
+  for (const table of ["properties", "property_decisions", "property_messages", "property_letters"]) await denied(h.uiDb, t, `update ${table} set tenant_id = tenant_id`);
+  await denied(h.uiDb, t, "insert into property_decisions (tenant_id, business_id, property_id, decision, member_id) values ($1, $2, $3, 'interested', $4)", [t, a.businessId, randomUUID(), a.ownerId]);
+  // Held by the database itself, whatever the code does:
+  const refuses = (sql, params, pattern) => assert.rejects(h.gatewayDb.tx(t, (tx) => tx.query(sql, params)), pattern, sql);
+  const [house] = await rows(h, "select property_id from properties where tenant_id = $1", [t]);
+  await refuses("insert into property_decisions (tenant_id, business_id, property_id, decision, member_id) values ($1, $2, $3, 'pass', $4)", [t, a.businessId, house.property_id, a.ownerId], /check constraint/);
+  await refuses("update property_messages set status = 'waiting'", [], /check constraint/); // no address
+  await refuses("update property_messages set to_address = 'agent@fixture-agents.example.test', status = 'sending'", [], /check constraint/); // never approved in live mode
+  await refuses("update property_messages set to_address = 'agent@fixture-agents.example.test', status = 'sent', message_id = 'm', sent_at = now(), approved_mode = 'dry_run'", [], /check constraint/);
+  await refuses("update property_letters set status = 'waiting'", [], /check constraint/); // no owner name and address from the title
+  await refuses("insert into properties (tenant_id, business_id, address, postcode, address_key, market, price, price_kind, sheet, list_version) values ($1, $2, '2 Fixture Row', 'ZZ9 9ZZ', '2 fixture row zz99zz', 'off', 1, 'estimate', '{}', 'fixture')", [t, a.businessId], /check constraint/);
+  await refuses("insert into properties (tenant_id, business_id, address, postcode, address_key, market, price, price_kind, sheet, list_version, agent_name, agent_email, agent_source) values ($1, $2, '3 Fixture Row', 'ZZ9 9ZZ', '3 fixture row zz99zz', 'off', 1, 'its value today', '{}', 'fixture', 'Fixture Agents', 'agent@fixture-agents.example.test', 'typed')", [t, a.businessId], /check constraint/);
+});
+
 test("a tenant id that is not a uuid is refused before any query runs", async () => {
   await assert.rejects(h.gatewayDb.tx("not-a-uuid", (tx) => tx.query("select 1")), /tenant/);
 });
@@ -286,7 +320,7 @@ test("the migration runner applies each file once and notices an edited file", a
   const { migrate } = await import("../dist/migrate.js");
   assert.deepEqual(await migrate({ connectionString: adminUrl() }), []);
   const applied = await rows(h, "select name from schema_migrations order by name");
-  assert.equal(applied.length, 22);
+  assert.equal(applied.length, 23);
   assert.match(applied[0].name, /^0001_/);
   await h.admin.query("update schema_migrations set checksum = 'edited' where name = $1", [applied[7].name]);
   try {
