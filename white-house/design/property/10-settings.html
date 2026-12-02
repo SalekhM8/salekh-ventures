@@ -92,18 +92,19 @@ tr.t td{font-weight:600}
 <main class="wrap narrow">
   <a class="link" href="#">All houses</a>
   <h1 style="margin-top:12px">Settings.</h1>
-  <p class="lede">What may go without asking you first, your own limits, and which emails we send you. Everything is off until you turn it on.</p>
+  <p class="lede">What may go without asking you first, your own limits, and which emails we send you. Everything that sends is off until you turn it on.</p>
 
   <div class="card" style="margin-top:16px">
     <p class="label">Sending without asking</p>
     <p class="small" style="margin-top:6px">When one of these is on, a new house that matches your rules is drafted and sent after a wait, with no yes from you. Each one is listed in your room and you can stop it during the wait.</p>
-    <div class="switch"><div><b>Enquiries to estate agents</b><p class="small" style="margin-top:2px">Can be turned on when every line below says Yes.</p>
-      <div class="tick"><b class="state done">Yes</b><span>Your mailbox is connected</span></div><div class="tick"><b class="state done">Yes</b><span>You have saved or confirmed the enquiry wording</span></div><div class="tick"><b class="state done">Yes</b><span>A daily limit is set (5 a day)</span></div><div class="tick"><b class="state done">Yes</b><span>Only to an agent's address that came with your list or that you typed</span></div></div><span class="onoff"><span class="sel">On</span><span>Off</span></span></div>
-    <div class="switch"><div><b>Viewing requests to estate agents</b><p class="small" style="margin-top:2px">Cannot be turned on yet.</p>
-      <div class="tick"><b class="state done">Yes</b><span>Your mailbox is connected</span></div><div class="tick"><b class="state failed">No</b><span>You have saved or confirmed the viewing wording (it still has a part in square brackets)</span></div><div class="tick"><b class="state done">Yes</b><span>A daily limit is set (5 a day)</span></div></div><span class="onoff"><span>On</span><span class="sel">Off</span></span></div>
+    <div class="switch"><div><b>Enquiries to estate agents</b><p class="small" style="margin-top:2px">On. Each one waits, then goes without asking you.</p>
+      <div class="tick"><b class="state done">Yes</b><span>Your mailbox is connected</span></div><div class="tick"><b class="state done">Yes</b><span>You have saved or confirmed the enquiry wording</span></div><div class="tick"><b class="state done">Yes</b><span>A daily limit for emails is set (5 a day)</span></div><div class="tick"><b class="state done">Yes</b><span>You have said which houses (a profit rating of at least 4)</span></div></div><span class="onoff"><span class="sel">On</span><span>Off</span></span></div>
+    <div class="switch"><div><b>Viewing requests to estate agents</b><p class="small" style="margin-top:2px">Cannot be turned on yet. Every line must say Yes.</p>
+      <div class="tick"><b class="state done">Yes</b><span>Your mailbox is connected</span></div><div class="tick"><b class="state failed">No</b><span>You have saved or confirmed the viewing request wording</span></div><div class="tick"><b class="state done">Yes</b><span>A daily limit for emails is set (5 a day)</span></div><div class="tick"><b class="state done">Yes</b><span>You have said which houses (a profit rating of at least 4)</span></div></div><span class="onoff"><span>On</span><span class="sel">Off</span></span></div>
     <div class="switch"><div><b>Offers</b><p class="small" style="margin-top:2px">Never sent without your yes. There is no switch for this.</p></div><span class="state idle" style="white-space:nowrap">Always asks you</span></div>
     <div class="switch"><div><b>Letters to owners</b><p class="small" style="margin-top:2px">Cannot be turned on yet. Every line must say Yes.</p>
-      <div class="tick"><b class="state failed">No</b><span>The privacy wording has been supplied</span></div><div class="tick"><b class="state failed">No</b><span>You have confirmed the letter wording</span></div><div class="tick"><b class="state failed">No</b><span>A post service and a title service are connected</span></div><div class="tick"><b class="state failed">No</b><span>You have set a daily limit for letters and a monthly limit for money</span></div><div class="tick"><b class="state failed">No</b><span>10 letters approved by hand, none cancelled or complained about (0 so far)</span></div></div><span class="onoff"><span>On</span><span class="sel">Off</span></span></div>
+      <div class="tick"><b class="state failed">No</b><span>The privacy wording has been supplied</span></div><div class="tick"><b class="state failed">No</b><span>You have confirmed the letter wording</span></div><div class="tick"><b class="state failed">No</b><span>A post service and a title service are connected</span></div><div class="tick"><b class="state failed">No</b><span>You have set a daily limit for letters, a monthly limit for money, and said which houses</span></div><div class="tick"><b class="state failed">No</b><span>10 letters approved by hand and posted, none cancelled or complained about (0 so far)</span></div></div><span class="onoff"><span>On</span><span class="sel">Off</span></span></div>
+    <p class="small" style="margin-top:12px">And for each one, always: only for a house added after you turned this on, that matches your rules below; only to an agent's address that came with your list or that you typed; one of each kind for a house, never to an address on your do-not-contact list; never more in a day than your limit.</p>
   </div>
 
   <div class="card" style="margin-top:12px">
@@ -112,9 +113,10 @@ tr.t td{font-weight:600}
       <div><span class="flabel">Profit rating of at least</span><div class="field">4 of 5</div></div>
       <div><span class="flabel">Only in these postcode areas (empty means any)</span><div class="field">ZZ1, ZZ2, ZZ4</div></div>
     </div>
-    <span class="flabel">Wait before sending, so you can stop it</span>
-    <div class="field" style="max-width:220px">30 minutes</div>
-    <p class="small" style="margin-top:10px">Turning sending on never sends anything that was drafted before you turned it on.</p>
+    <span class="flabel">Wait before sending, in minutes, so you can stop it</span>
+    <div class="field" style="max-width:220px">30</div>
+    <p class="small" style="margin-top:10px">Between 5 minutes and a day. Turning sending on never sends anything that was drafted before you turned it on.</p>
+    <div class="row" style="margin-top:14px"><a class="pill k">Save</a></div>
   </div>
 
   <div class="card" style="margin-top:12px">
@@ -123,18 +125,30 @@ tr.t td{font-weight:600}
       <div><span class="flabel">Emails to agents, a day</span><div class="field">5</div></div>
       <div><span class="flabel">Letters, a day</span><div class="field" style="color:var(--soft)">Not set</div></div>
     </div>
-    <span class="flabel">Money on titles and post, a month</span>
+    <span class="flabel">Money on titles and post, a month, in pounds</span>
     <div class="field" style="max-width:220px;color:var(--soft)">Not set</div>
+    <p class="small" style="margin-top:10px">These hold back what goes without asking. What you send by hand has its own daily limit, which we set.</p>
     <div class="row" style="margin-top:14px"><a class="pill k">Save</a></div>
   </div>
 
   <div class="card" style="margin-top:12px">
     <p class="label">Emails we send you</p>
-    <p class="small" style="margin-top:6px">To client@fixture-client.example.test. A count and a link only: never an address or a figure.</p>
+    <p class="small" style="margin-top:6px">To the address you sign in with. A count and a link only: never an address or a figure.</p>
     <div class="switch"><div><b>New houses have been added</b><p class="small" style="margin-top:2px">One email each time a list is loaded.</p></div><span class="onoff"><span class="sel">On</span><span>Off</span></span></div>
     <div class="switch"><div><b>Something has waited for your yes</b><p class="small" style="margin-top:2px">After it has waited 4 hours.</p></div><span class="onoff"><span class="sel">On</span><span>Off</span></span></div>
     <div class="switch"><div><b>What was sent without asking</b><p class="small" style="margin-top:2px">Once a day, if anything was.</p></div><span class="onoff"><span class="sel">On</span><span>Off</span></span></div>
     <div class="switch"><div><b>Your Friday summary is ready</b><p class="small" style="margin-top:2px">Fridays at 8am.</p></div><span class="onoff"><span>On</span><span class="sel">Off</span></span></div>
+    <div class="row" style="margin-top:12px;align-items:center"><span class="small">Tell me after it has waited this many hours</span><div class="field" style="max-width:90px">4</div><a class="pill s">Save</a></div>
+  </div>
+
+  <div class="card" style="margin-top:12px">
+    <p class="label">Never contact</p>
+    <p class="small" style="margin-top:6px">Nothing is ever sent or posted to an address on this list. Once added it stays: there is no taking one off.</p>
+    <ul class="bul"><li>lettings@fixture-agents.example.test <span class="small">(email address: they asked not to be contacted)</span></li></ul>
+    <span class="flabel">Add one</span>
+    <div class="two" style="margin-top:0;gap:10px"><div class="field">Email address</div><div class="field" style="color:var(--soft)">name@agent.co.uk</div></div>
+    <div class="field" style="margin-top:10px;color:var(--soft)">Why (for example: they asked not to be contacted)</div>
+    <div class="row" style="margin-top:14px"><a class="pill off">Add to the list</a></div>
   </div>
 
   <div class="card" style="margin-top:12px">
