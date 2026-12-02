@@ -236,6 +236,8 @@ export function createRunnerServer(options: ServerOptions = {}): Server {
         res.end(r.pdf);
         return;
       }
+      case "GET suppressions":
+        return answer(await p.suppressions(), (r) => ({ suppressions: (r as any).suppressions }));
       case "POST suppressions":
         return answer(await p.suppress(body), (r) => ({ ok: true, added: (r as any).added }));
       case "POST letter-wording":

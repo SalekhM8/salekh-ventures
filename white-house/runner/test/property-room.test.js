@@ -282,3 +282,17 @@ test("why a house is here: up to ten short lines from the list's maker, kept as 
   assert.ok(!/Fixture reason/.test(JSON.stringify(await db.rows("select summary, payload from events where tenant_id = $1", [client.tenantId]))));
   assert.ok(!/Fixture reason/.test(JSON.stringify((await s.call("GET", "/v1/house")).body)));
 });
+
+test("the do-not-contact list can be read back by the client and the owner: what was added, as it is matched, and why", async () => {
+  const client = await db.newClient();
+  const s = await db.serve(client);
+  assert.deepEqual((await s.call("GET", "/v1/property/suppressions")).body, { suppressions: [] });
+  await s.call("POST", "/v1/property/suppressions", { kind: "email", value: "Lettings@Fixture-Agents.example.test", reason: "fixture: asked not to be written to" });
+  await s.call("POST", "/v1/property/suppressions", { kind: "postal_address", value: "9 Fixture Quill Row, Fixtureton, ZZ9 9ZZ", reason: "fixture: asked by post" }, { as: "owner" });
+  const got = (await s.call("GET", "/v1/property/suppressions", undefined, { as: "owner" })).body.suppressions;
+  assert.deepEqual(got.map((x) => [x.kind, x.value, x.reason]).sort(), [["email", "lettings@fixture-agents.example.test", "fixture: asked not to be written to"], ["postal_address", "9 fixture quill row fixtureton zz9 9zz", "fixture: asked by post"]]);
+  assert.equal((await s.call("GET", "/v1/property/suppressions", undefined, { as: null })).status, 401);
+  // Another client's list is its own.
+  const other = await db.serve(await db.newClient());
+  assert.deepEqual((await other.call("GET", "/v1/property/suppressions")).body, { suppressions: [] });
+});

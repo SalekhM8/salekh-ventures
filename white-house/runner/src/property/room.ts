@@ -274,6 +274,15 @@ export function createProperty(deps: PropertyDeps) {
     return { status: 200, ok: true, added };
   }
 
+  /** The do-not-contact list of this room, newest first. What was added, as it is matched (lower case, no punctuation), and why. */
+  async function suppressions(): Promise<Answer<{ suppressions: { kind: string; value: string; reason: string; at: string }[] }>> {
+    const e = await enter();
+    if (!e.ok) return e.answer;
+    const rows = await tx((t) => t.query(
+      "select kind, value_key, reason, created_at from suppressions where business_id = $1 and kind in ('email', 'domain', 'postal_address') order by created_at desc, suppression_id limit 2000", [e.floor.businessId]));
+    return { status: 200, suppressions: rows.rows.map((r) => ({ kind: r.kind as string, value: r.value_key as string, reason: r.reason as string, at: (r.created_at as Date).toISOString() })) };
+  }
+
   /**
    * Store the agreed privacy wording for letters. The owner's, through the UI's role, as a new version of a setting.
    * This code never supplies the wording: it only refuses what is plainly not wording (empty, or still a placeholder).
@@ -364,7 +373,7 @@ export function createProperty(deps: PropertyDeps) {
   };
 
   return {
-    floor, importList, houses, house, decide, decisions, setAgent, suppress, setWording, summaries, writeWeekly, decideByApproval, tick, settings,
+    floor, importList, houses, house, decide, decisions, setAgent, suppress, setWording, summaries, writeWeekly, decideByApproval, tick, settings, suppressions,
     saveSettings: guarded(auto.save), confirmTemplate: guarded(templates.confirm),
     createMessage: guarded(messages.create), editMessage: guarded(messages.edit), decideMessage: guarded(messages.decide),
     listTemplates: guarded(templates.list), getTemplate: guarded(templates.get), saveTemplate: guarded(templates.save), resetTemplate: guarded(templates.reset), previewTemplate: guarded(templates.preview),
