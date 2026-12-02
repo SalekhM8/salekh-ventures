@@ -1,6 +1,8 @@
 import { pathToFileURL } from "node:url";
 import pg from "pg";
+import { propertyActions } from "./control/action-types.js";
 import { ENGLISH_PLACES, parseOutreachSettings, toStoredForm } from "./outreach/settings.js";
+import { profileFromEnv, type TenantProfile } from "./profile.js";
 
 /**
  * Seed tenant one: the tenant, its owner, the four floors with their launch
@@ -89,7 +91,24 @@ export interface SeedInput {
    * Like every default here it is only ever ADDED: a key that is already set is left alone.
    */
   carried?: CarriedConfig;
+  /**
+   * "house" (the default): the owner's own floors, exactly as before. "property-client": one client's tenant, with
+   * one floor, one Property room, the client as the approver and the owner with no approval rights.
+   */
+  profile?: TenantProfile;
+  /** The client, for the property-client profile. A real person: from the environment, never from this file. */
+  clientName?: string;
+  clientEmail?: string;
 }
+
+/** A client's one floor: `<tenant slug>-property`, with one room. */
+export const propertyFloorSlug = (tenantSlug: string): string => `${tenantSlug}-property`;
+export const PROPERTY_DEPARTMENT = "property";
+/** Agent emails a day, from the plan the owner was given (a count, not money). For the owner and the client to adjust. */
+export const SEED_AGENT_EMAILS_PER_DAY = 5;
+/** PLACEHOLDER: letters a day (a count, not money). Nothing is posted until a post provider is connected. */
+export const SEED_LETTERS_PER_DAY = 5;
+const LOOKS_LIKE_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export interface CarriedConfig {
   /** `business` is a floor's slug, or null for the whole house. */
@@ -105,6 +124,14 @@ export async function seed(input: SeedInput): Promise<{ tenantId: string; tenant
   if (!input.ownerName?.trim()) throw new Error("WH_OWNER_NAME is not set. The seed does not invent an owner.");
   if (!input.ownerEmail?.trim()) throw new Error("WH_OWNER_EMAIL is not set. The seed does not invent an owner.");
   if (!/^[a-z0-9][a-z0-9-]*$/.test(input.tenantSlug)) throw new Error("the tenant slug must be lower case letters, digits and hyphens");
+  const profile = input.profile ?? "house";
+  if (profile !== "house" && profile !== "property-client") throw new Error("the tenant profile must be house or property-client");
+  if (profile === "property-client") {
+    // The client is a real person too, and is the one who approves. Nobody is invented.
+    if (!input.clientName?.trim()) throw new Error("WH_CLIENT_NAME is not set. The seed does not invent a client.");
+    if (!input.clientEmail?.trim() || !LOOKS_LIKE_EMAIL.test(input.clientEmail.trim())) throw new Error("WH_CLIENT_EMAIL is not set, or is not an email address. The seed does not invent a client.");
+    if (input.clientEmail.trim().toLowerCase() === input.ownerEmail.trim().toLowerCase()) throw new Error("the client and the owner are the same person here: on a client's tenant the owner has no approval rights, so the client must be someone else");
+  }
 
   const client = new pg.Client({ connectionString: input.connectionString });
   await client.connect();
@@ -118,12 +145,24 @@ export async function seed(input: SeedInput): Promise<{ tenantId: string; tenant
     const tenantId = found.tenant_id as string;
     if (input.tenantId && tenantId !== input.tenantId) throw new Error("a tenant with this slug already exists under another id");
 
+    // A tenant is one kind or the other for good: a house is never turned into a client's, nor a client's into a house.
+    const existing = (await client.query("select slug, departments from businesses where tenant_id = $1", [tenantId])).rows;
+    const clientFloor = propertyFloorSlug(input.tenantSlug);
+    if (profile === "property-client" && existing.some((f) => f.slug !== clientFloor)) throw new Error("this tenant is already set up as a house: it cannot be turned into a client's tenant");
+    if (profile === "house" && existing.some((f) => (f.departments as string[]).includes(PROPERTY_DEPARTMENT))) throw new Error("this tenant is already set up for a client: it cannot be turned into a house");
+
     const owner = await client.query("select 1 from members where tenant_id = $1 and role = 'owner' limit 1", [tenantId]);
     if (owner.rows.length === 0) {
+      // On a client's tenant the owner can see everything, change settings and stop everything, and approves nothing.
       await client.query(
-        "insert into members (tenant_id, display_name, email, role, may_approve) values ($1, $2, $3, 'owner', true)",
-        [tenantId, input.ownerName.trim(), input.ownerEmail.trim()],
+        "insert into members (tenant_id, display_name, email, role, may_approve) values ($1, $2, $3, 'owner', $4)",
+        [tenantId, input.ownerName.trim(), input.ownerEmail.trim(), profile === "house"],
       );
+    }
+    if (profile === "property-client") {
+      await seedPropertyClient(client, tenantId, input);
+      await client.query("commit");
+      return { tenantId, tenantSlug: input.tenantSlug };
     }
 
     const carriedFor = (slug: string | null, kind: string, key: string) => input.carried?.config.find((c) => c.business === slug && c.kind === kind && c.key === key);
@@ -207,6 +246,46 @@ export async function seed(input: SeedInput): Promise<{ tenantId: string; tenant
   }
 }
 
+/**
+ * A client's tenant: the client as approver, one floor with one Property room, rung 2 for its three actions, an
+ * allowance for emails and letters, and the weekly summary's time. No outreach settings, no agent and no model.
+ * Like the rest of the seed it only adds what is missing.
+ */
+async function seedPropertyClient(client: pg.Client, tenantId: string, input: SeedInput): Promise<void> {
+  const email = (input.clientEmail as string).trim();
+  const known = await client.query("select 1 from members where tenant_id = $1 and lower(email) = lower($2) limit 1", [tenantId, email]);
+  if (known.rows.length === 0) {
+    await client.query(
+      "insert into members (tenant_id, display_name, email, role, may_approve) values ($1, $2, $3, 'approver', true)",
+      [tenantId, (input.clientName as string).trim(), email],
+    );
+  }
+  const slug = propertyFloorSlug(input.tenantSlug);
+  await client.query(
+    "insert into businesses (tenant_id, slug, name, departments) values ($1, $2, 'Property', $3) on conflict (tenant_id, slug) do nothing",
+    [tenantId, slug, [PROPERTY_DEPARTMENT]],
+  );
+  const businessId = (await client.query("select business_id from businesses where tenant_id = $1 and slug = $2", [tenantId, slug])).rows[0].business_id as string;
+  const add = async (kind: string, key: string, value: unknown) => {
+    const exists = await client.query("select 1 from config_versions where tenant_id = $1 and business_id = $2 and kind = $3 and key = $4 limit 1", [tenantId, businessId, kind, key]);
+    if (exists.rows.length > 0) return; // already set, perhaps changed since: leave it alone
+    await client.query(
+      `insert into config_versions (tenant_id, business_id, kind, key, value, version, changed_by_kind, reason)
+       values ($1, $2, $3, $4, $5::jsonb, 1, 'system', 'seed default for a client, for the owner and the client to adjust')`,
+      [tenantId, businessId, kind, key, JSON.stringify(value)],
+    );
+  };
+  // Every email, letter and title needs the client's yes. The ceiling in code is rung 2 as well.
+  for (const type of propertyActions) await add("rung", type.name, { rung: 2 });
+  await add("cap", "agent_emails_per_day", { limit: SEED_AGENT_EMAILS_PER_DAY });
+  await add("cap", "letters_per_day", { limit: SEED_LETTERS_PER_DAY });
+  // No cap for `title_pence_per_day`: a money limit is not invented. Until the owner sets one, buying a title is refused.
+  // The room makes no model call, so nothing is ever spent against this. The gateway will not act for a room with no budget.
+  await add("budget", PROPERTY_DEPARTMENT, { daily_limit_gbp: 1, default: true, basis: "PLACEHOLDER: this room makes no model call, so nothing is spent against it. The gateway needs a figure to be set before it will act" });
+  // The weekly summary: Fridays at 08:00 in the tenant's time zone. Plain code, no model.
+  await add("schedule", PROPERTY_DEPARTMENT, { live: true, runs: "weekly", daily_at: "08:00", days: [5] });
+}
+
 /** The name of the environment variable that holds a tenant's model API key. */
 export function apiKeyEnvName(tenantSlug: string): string {
   return `ANTHROPIC_API_KEY_${tenantSlug.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
@@ -225,6 +304,9 @@ if (isMain) {
     tenantName: process.env.WH_TENANT_NAME ?? "Salekh",
     ownerName: process.env.WH_OWNER_NAME,
     ownerEmail: process.env.WH_OWNER_EMAIL,
+    profile: profileFromEnv(process.env),
+    clientName: process.env.WH_CLIENT_NAME,
+    clientEmail: process.env.WH_CLIENT_EMAIL,
   })
     .then(({ tenantId, tenantSlug }) => {
       console.log(`Seeded tenant "${tenantSlug}".`);

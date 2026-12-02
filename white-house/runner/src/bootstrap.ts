@@ -6,6 +6,7 @@ import { isUuid } from "./control/db.js";
 import { canonicalJson, hashPayload } from "./control/hash.js";
 import { defaultMigrationsDir, migrate } from "./migrate.js";
 import { adoptNewDefaults, BUILT_IN_TYPE_IDS, DEFAULTS_VERSION, parseOutreachSettings, toStoredForm } from "./outreach/settings.js";
+import { clientProfileProblems, profileFromEnv, type TenantProfile } from "./profile.js";
 import { seed, type CarriedConfig } from "./seed.js";
 
 /**
@@ -104,6 +105,13 @@ export interface BootstrapOptions {
    * and a start that finds the same hash does nothing.
    */
   settingsPatch?: string | null;
+  /**
+   * "house" (the default) or "property-client": a client's own tenant, with one Property room, the client as the
+   * approver and the owner with no approval rights. Nothing of outreach is set up or touched for a client.
+   */
+  profile?: TenantProfile;
+  clientName?: string | undefined;
+  clientEmail?: string | undefined;
 }
 
 export const PATCH_REASON = "set by the owner through the server's settings";
@@ -317,11 +325,15 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
 
     // "First boot" is decided before the seed runs, because the seed itself adds default outreach settings.
     const firstBoot = (await client.query("select 1 from config_versions where tenant_id = $1 and kind = 'setting' and key = 'outreach' limit 1", [options.tenantId])).rows.length === 0;
-    const carried = firstBoot && options.carried ? options.carried : undefined;
+    const forClient = options.profile === "property-client";
+    // Nothing is ever carried over to a client's tenant: what was exported is the owner's own configuration.
+    const carried = !forClient && firstBoot && options.carried ? options.carried : undefined;
     const seeded = await seed({
       connectionString: options.adminUrl, tenantId: options.tenantId, tenantSlug: options.tenantSlug, tenantName: options.tenantName,
       ownerName: options.ownerName, ownerEmail: options.ownerEmail, ...(carried ? { carried } : {}),
+      ...(options.profile ? { profile: options.profile } : {}), clientName: options.clientName, clientEmail: options.clientEmail,
     });
+    if (forClient) return { migrationsApplied, roles, tenantId: seeded.tenantId, firstBoot, carriedApplied: false, settingsUpdated: 0, rungChanged: 0, patchApplied: 0 };
     const settingsUpdated = await bringOutreachSettingsUpToDate(client, seeded.tenantId, options.enabledTypes ?? null);
     const patchApplied = options.settingsPatch ? await applySettingsPatch(client, seeded.tenantId, options.settingsPatch) : 0;
     const rungChanged = options.enquiryRung === undefined || options.enquiryRung === null ? 0 : await setEnquiryRung(client, seeded.tenantId, options.enquiryRung);
@@ -365,8 +377,15 @@ export function connectionUrls(env: Env, rolePrefix = env.WH_DB_ROLE_PREFIX || D
 export async function bootstrapFromEnv(env: Env, log: (line: string) => void = console.log): Promise<BootstrapResult> {
   const missing = ["DATABASE_URL_ADMIN", "WH_TENANT_ID", "WH_DB_PASSWORD_AGENT", "WH_DB_PASSWORD_GATEWAY", "WH_DB_PASSWORD_UI", "WH_OWNER_NAME", "WH_OWNER_EMAIL"].filter((name) => !env[name]);
   if (missing.length > 0) throw new Error(`${BOOTSTRAP_FAILED}: not set: ${missing.join(", ")}`);
-  let step = "reading WH_BOOTSTRAP_CONFIG";
+  let step = "reading the tenant profile";
   try {
+    const profile = profileFromEnv(env);
+    if (profile === "property-client") {
+      // A client's service holds nothing of the owner's. Checked before the database is touched. Names only.
+      const problems = clientProfileProblems(env);
+      if (problems.length > 0) throw new Error(`this is a client's service (WH_TENANT_PROFILE=property-client): ${problems.join("; ")}`);
+    }
+    step = "reading WH_BOOTSTRAP_CONFIG";
     const carried = env.WH_BOOTSTRAP_CONFIG ? parseCarriedConfig(env.WH_BOOTSTRAP_CONFIG) : null;
     step = "setting up the database";
     const result = await bootstrap({
@@ -374,6 +393,7 @@ export async function bootstrapFromEnv(env: Env, log: (line: string) => void = c
       passwords: { agent: env.WH_DB_PASSWORD_AGENT as string, gateway: env.WH_DB_PASSWORD_GATEWAY as string, ui: env.WH_DB_PASSWORD_UI as string },
       tenantId: env.WH_TENANT_ID as string, tenantSlug: env.WH_TENANT_SLUG ?? "salekh", tenantName: env.WH_TENANT_NAME ?? "Salekh",
       ownerName: env.WH_OWNER_NAME, ownerEmail: env.WH_OWNER_EMAIL, carried,
+      profile, clientName: env.WH_CLIENT_NAME, clientEmail: env.WH_CLIENT_EMAIL,
       ...(env.MIGRATIONS_DIR ? { migrationsDir: env.MIGRATIONS_DIR } : {}),
       ...(env.WH_OUTREACH_SETTINGS_PATCH ? { settingsPatch: env.WH_OUTREACH_SETTINGS_PATCH } : {}),
       ...(env.WH_ENQUIRY_RUNG !== undefined && env.WH_ENQUIRY_RUNG !== "" ? { enquiryRung: /^[0-9]$/.test(env.WH_ENQUIRY_RUNG.trim()) ? Number(env.WH_ENQUIRY_RUNG.trim()) : Number.NaN } : {}),
@@ -381,6 +401,10 @@ export async function bootstrapFromEnv(env: Env, log: (line: string) => void = c
       // Only for running two houses on one database server (as the tests do). The server leaves it unset.
       ...(env.WH_DB_ROLE_PREFIX ? { rolePrefix: env.WH_DB_ROLE_PREFIX } : {}),
     });
+    if (profile === "property-client") {
+      log(`bootstrap: ${result.migrationsApplied.length} migrations applied, ${result.roles.length} logins set, tenant ready (property client: one Property room, the client approves)`);
+      return result;
+    }
     log(`bootstrap: ${result.migrationsApplied.length} migrations applied, ${result.roles.length} logins set, tenant ready` +
       `${result.firstBoot ? (result.carriedApplied ? ", first boot: carried configuration applied" : ", first boot: defaults only") : ", not the first boot: configuration left as it is"}` +
       `${result.patchApplied > 0 ? ", the owner's settings patch applied" : ""}` +
