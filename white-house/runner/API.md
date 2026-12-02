@@ -210,3 +210,181 @@ The last 30, newest first: `{ "instructions": [{ "id", "at", "said", "answers", 
 ## POST /v1/instructions/:id
 
 Body `{ "decision": "yes" | "no" }`, for a `proposed` change only (else 409 `not_waiting_for_a_yes`). A yes makes the change through the owner's own code path (the UI's role, in the owner's name, with the reason "asked for through the Chief of Staff"), checked again against the closed list. Answers `{ "instruction" }`.
+
+
+---
+
+# A client's tenant: who is signed in, and the Property room  (added 2 Dec 2026)
+
+Everything below is for a runner started with `WH_TENANT_PROFILE=property-client`: one client, one database, one floor (`<tenant slug>-property`) with one room (`<tenant slug>-property:property`). On the owner's own runner none of the `/v1/property` routes exist: every one answers `404 {"error":"not_found"}`.
+
+## Who is signed in: `x-wh-member`
+
+With `WH_REQUIRE_MEMBER=1` (always, on a client's runner) every `/v1` request must carry, beside the token, the header `x-wh-member: <member id>`. It must be the id of an **active member of this runner's tenant**. A missing header, something that is not an id, an id nobody has, a member who is switched off, or another tenant's member all answer `401 {"error":"unauthorised"}`. The token is still checked first.
+
+Everything the call does is then recorded in that member's name: an approval's `decided_by`, a decision's member, a change to a setting. Where only an owner may do something and the member is not one, the answer is `403 {"reason":"not_permitted"}`.
+
+With `WH_REQUIRE_MEMBER` unset (the owner's runner today) the header is ignored and the API acts as the tenant's first owner, as before.
+
+The site must set this header from the signed-in session, on its server, and never from anything the browser sends.
+
+**On a client's tenant the owner has no approval rights.** An answer to an approval from the owner's member is `200 {"status":"refused","reason":"wrong_account"}` on `POST /v1/approvals/:id` (and in the batch), and `409 {"reason":"wrong_account"}` on the cards' own decision routes. Nothing changes and an `answer_refused` event is written.
+
+| | The client (may approve) | The owner | A viewer |
+|---|---|---|---|
+| Read houses, drafts, summaries | yes | yes | yes |
+| Import the list, read the decisions back, set the letter wording, lift the kill switch | no (403) | yes | no |
+| Interested / Pass | yes | no (403) | no |
+| Draft and edit an email or a letter, type an agent's details or the title details, add a suppression | yes | yes | no |
+| Set an offer's figure | yes | no (403 `only_the_client_sets_an_offer`) | no |
+| Send / Don't send (the yes) | yes | no (`wrong_account`) | no |
+| Set the kill switch | yes | yes | no |
+
+## Dry run: `WH_PROPERTY_MODE`
+
+`dry_run` unless it is exactly `live`; anything else stops the start. In dry run **nothing can be sent or posted**: no mailbox and no provider is built in the process, and the three Property actions are given connectors that hold nothing and refuse. A yes is still recorded, in the client's name, and is used up there and then: the email or letter becomes `approved_not_sent` with `reason: "dry_run"` and a `note` to show ("Dry run: this would have been sent from your mailbox. Nothing was sent.").
+
+**Switching to live never sends something approved earlier.** The approval behind a dry-run yes is spent and can never be carried out. To send it, the client presses Send again in live mode: that is a new yes, through the gateway again. An answer through `POST /v1/approvals/:id` to a spent approval is `refused` (`already_used`): only the card's own decision route starts a new yes.
+
+In live mode an approved email is sent at once from the client's own mailbox (the variables `OWNER_MAIL_ADDRESS` and `OWNER_GMAIL_OAUTH_*` on the client's service name the CLIENT's mailbox). With none connected it stays `approved` with `reason: "no_mailbox"`. There is no post provider yet, so in live mode an approved letter stays `approved` with `reason: "post_not_connected"`.
+
+## The three actions
+
+`property.send_agent_email` (cap `agent_emails_per_day`, seeded 5), `property.post_letter` (cap `letters_per_day`, seeded 5) and `property.buy_title` (cap `title_pence_per_day`, in pence, **not seeded**: with no cap the action is refused). Hard ceiling for all three: **rung 2**. Every one needs the client's yes, and no setting can change that. Their payloads are private: events carry a hash only. In `/v1/house` the room shows `state: "waiting"` with `proposal.reason` "Email to an estate agent" or "Letter to the owner of a house" and nothing about which house.
+
+## POST /v1/property/import?version=list_v1
+
+Owner only. The body is the list file itself (a JSON list, one object per house), or `{ "version": "list_v1", "houses": [ ... ] }`. Up to 1 MB (every other route keeps 64 KB). Checked whole before any of it is stored: `422 { "reason": "house 5: price_kind must be exactly \"asking\" or \"its value today\"" }` and nothing is imported.
+
+- `price_kind` is exactly `asking` (on the market) or `its value today` (not on the market).
+- The address is `a`, written `<address>, <postcode>`. A house is known by its address: importing the same list twice changes nothing; a later list updates what changed and adds what is new. **Nothing is ever deleted.**
+- Optional `agent_name` and `agent_email` (together) for a house on the market. A house that is not on the market cannot have a `url` or an agent.
+- An unknown field is refused.
+
+Answers `{ "imported": { "total", "added", "changed", "unchanged", "onMarket", "offMarket" } }`. Writes one event with counts only.
+
+## GET /v1/property/houses
+
+```json
+{
+  "houses": [ {
+    "id": "uuid", "address": "text", "postcode": "text", "market": "on | off",
+    "price": 180000, "priceKind": "asking | its value today", "listingUrl": "https://... or null",
+    "agent": { "name": "text or null", "email": "address", "source": "import | typed" },
+    "listVersion": "list_v1",
+    "sheet": { "the house's row from the list file, whole and unchanged": "..." },
+    "decision": { "decision": "interested | pass", "reason": "text or null", "at": "ISO" },
+    "open": [ { "type": "email | letter", "id": "uuid", "kind": "enquire | viewing | offer | null", "status": "draft | waiting_for_you | approved | sending" } ]
+  } ],
+  "mode": "dry_run | live",
+  "mailbox": { "connected": false, "address": null },
+  "post": { "connected": false },
+  "letterWording": { "supplied": false }
+}
+```
+
+Ordered by the sheet's tier, then the list's own order. `agent` and `decision` are null when there is none. **The deal sheet is drawn from `sheet` and nothing else**: profit, break-even, top price and the cost table are the file's own figures, to the pound; the runner does no sums on them.
+
+## GET /v1/property/houses/:id
+
+`{ "house": { ... as above ... }, "decisions": [ ... newest first ... ], "messages": [ ... ], "letters": [ ... ] }`. 404 for an unknown id (another tenant's house is unknown). **Personal data on purpose** (an agent's address, an owner's name and address, the words of emails and letters): do not cache or log it.
+
+## POST /v1/property/houses/:id/decision
+
+The client only. Body `{ "decision": "interested" | "pass", "reason": "text" }`. **A pass needs a reason** (422 without one; at most 1,000 characters). Append only: a change of mind is another row. Answers `{ "decision": { "decision", "reason", "at" } }`. A pass also sets aside every open email and letter for that house (`not_sent`, `house_passed`) and withdraws any yes or wait for one; nothing new can be drafted for it until it is marked interested again. Writes one event with a fixed line ("The client passed on a house") and no payload.
+
+## GET /v1/property/decisions
+
+Owner only: the export for whoever makes the next list. `{ "decisions": [ { "propertyId", "address", "postcode", "listVersion", "decision", "reason", "at" } ] }`, newest first.
+
+## POST /v1/property/houses/:id/agent
+
+Body `{ "name": "text, optional", "email": "address" }`, or `{}` to clear. Only for a house on the market (409 `not_on_the_market`). Answers `{ "house": { ... } }`. The agent's details are typed by a person or supplied in the list file. **The runner never looks one up.**
+
+## Emails to estate agents
+
+For a house that is on the market: an enquiry, a request to view, or an offer. The draft is a template filled by code (no model).
+
+Each email is:
+
+```json
+{
+  "id": "uuid", "propertyId": "uuid", "kind": "enquire | viewing | offer",
+  "status": "draft | waiting_for_you | approved | approved_not_sent | sending | sent | failed | not_sent",
+  "to": { "name": "text or null", "email": "address" },
+  "subject": "text", "body": "text", "offerAmount": 172500,
+  "problems": ["what the checks found wrong"], "warnings": ["shown before a yes; they do not stop it"],
+  "payloadHash": "64 hex characters, or null while it cannot be sent",
+  "createdAt": "ISO", "updatedAt": "ISO", "sentAt": "ISO or null", "from": "the mailbox it went from, or null",
+  "reason": "a fixed code, or null", "note": "words to show beside it, or null"
+}
+```
+
+The checks, on every draft and every edit: a recipient that is an email address; a subject and a message; nothing left in `[square brackets]`; an enquiry or a viewing request holds no price. **An offer** must have a figure, the figure must stand in the message, no other money figure may, every figure is written in full, and the message must say **"subject to contract"**. Warnings: an offer above the asking price, and above the most the sheet says to pay.
+
+### POST /v1/property/houses/:id/messages
+
+Body `{ "kind": "enquire | viewing | offer", "to": { "name"?, "email" }?, "offerAmount": 172500? }`. Without `to`, the house's own agent details are used if a person gave them; otherwise the draft has no recipient and cannot wait for a yes. A typed `to` is kept on the house. `offerAmount` is whole pounds, only with `offer`, and only the client may give it. A new draft sets aside an open one of the same kind for the same house. Answers `{ "message": { ... }, "held": "why it is not waiting for a yes, or null" }`; 409 `not_on_the_market` or `house_passed`; 422 for a bad field.
+
+`held`: `no_recipient`, `fails_checks` (see `problems`), `suppressed`, `house_passed`, `not_on_the_market`, or a gateway refusal (`kill_switch`, `cap_exceeded`, ...).
+
+### POST /v1/property/messages/:id
+
+Body, any of `{ "subject", "body", "to": { "name"?, "email" } | null, "offerAmount": number | null }`. **Any change to what would be sent voids a yes, or the wait for one**, and the email is put to wait again on what it now says, with a new `payloadHash`. A new figure is put into the words wherever the old one stood. An edit never sends. Answers `{ "message", "held" }`; 409 `already_sent`.
+
+### POST /v1/property/messages/:id/decision
+
+Body `{ "decision": "send" | "dont_send", "payloadHash": "the hash shown (needed with send)" }`. The client only. Answers 200 `{ "status", "reason"?, "note"? }`, or 409 `{ "reason" }`: `wrong_account`, `no_recipient`, `no_offer_figure`, `payload_mismatch`, `fails_checks`, `suppressed`, `house_passed`, `payload_changed`, `already_sent`, `already_tried`, or a gateway refusal before any yes.
+
+- Dry run: `{ "status": "approved_not_sent", "reason": "dry_run", "note": "Dry run: ..." }`.
+- Live: `{ "status": "sent" }`; or `approved` with `reason` `no_mailbox`, `kill_switch` or `cap_exceeded` (the yes stands; press Send again later); or `waiting_for_you` with `reason` `mail_unreachable` or `mailbox_login_failed` (it certainly did not go; that yes was spent on the try, so it waits for a new one); or `failed` with `reason` `send_failed:<code>` (the mail server was reached: it may have gone, and it is never tried again).
+
+## Letters to owners
+
+For a house that is **not** on the market. **Individuals are written to by post only.** There is no email or telephone field for an owner anywhere: not in the table, not in the action, not in these routes. A request that carries one is refused (422).
+
+Each letter is:
+
+```json
+{
+  "id": "uuid", "propertyId": "uuid", "status": "as for emails",
+  "ownerName": "text or null", "ownerAddress": "lines, or null", "titleNumber": "text or null",
+  "body": "text", "problems": [], "notes": ["for example, that the privacy wording is a placeholder"],
+  "payloadHash": "64 hex or null", "pdfSha256": "64 hex or null",
+  "createdAt": "ISO", "updatedAt": "ISO", "sentAt": "ISO or null",
+  "provider": "text or null", "providerReference": "text or null", "costPence": 0,
+  "reason": "a fixed code, or null", "note": "words to show beside it, or null"
+}
+```
+
+The owner's name and address are **typed in by a person from the title register** (the address one line per line, 2 to 7 lines, ending in a UK postcode). No title details: no proposal (`held: "no_title_details"`). When a letter is put to wait, its PDF is made and kept, and the PDF's hash is part of what is approved: what would be posted is that file, byte for byte.
+
+**The privacy wording is not written in the code.** Until the owner stores the agreed wording (below), every letter's PDF carries a clearly marked placeholder block in its place. In dry run such a letter may be drafted and approved (nothing is posted). **In live mode it cannot wait for a yes, be approved or go**: `held: "privacy_wording_missing"`.
+
+- `POST /v1/property/houses/:id/letters` body `{ "ownerName"?, "ownerAddress"?, "titleNumber"? }` (name and address together or neither). 409 `on_the_market`, `house_passed`. Answers `{ "letter", "held" }`.
+- `POST /v1/property/letters/:id` body any of `{ "body", "ownerName", "ownerAddress", "titleNumber" }`. A change voids a yes and makes a new PDF.
+- `POST /v1/property/letters/:id/decision` as for emails. Dry run: `approved_not_sent`. Live with no post provider (as today): `{ "status": "approved", "reason": "post_not_connected" }`. If the wording has changed since the letter was shown: 409 `payload_mismatch`, and it waits again with a new PDF.
+- `GET /v1/property/letters/:id/pdf` answers `application/pdf`: the file that waits or was approved, or for a draft how it would look now. **Personal data.**
+
+`held` for a letter: `no_title_details`, `fails_checks`, `suppressed`, `house_passed`, `on_the_market`, `privacy_wording_missing`, or a gateway refusal.
+
+### POST /v1/property/letter-wording
+
+Owner only. Body `{ "privacy": "the agreed wording" }` (at most 1,500 characters; empty, or still in `[square brackets]`, is refused). Stored as a new version of a setting. Answers `{ "ok": true, "supplied": true }`.
+
+## POST /v1/property/suppressions
+
+Body `{ "kind": "email" | "domain" | "postal_address", "value": "text", "reason": "text" }`. Adds to the permanent do-not-contact list. Answers `{ "ok": true, "added": true | false }`. An email to a suppressed address or domain, and a letter to a suppressed postal address (the owner's, or the house's own), is held (`suppressed`): checked when it is put to wait, again before the yes, and again in the moment before sending. **There is no route that removes one.**
+
+## The weekly summary
+
+Written by plain code (no model) on **Fridays at 08:00 in the tenant's time zone** (Europe/London), from the room's own rows: houses on the list and new this week, the client's decisions with the reasons for each pass, emails sent, approved in dry run, drafted and failed, letters likewise, and money spent on titles and post. Replies are "not known": the room never reads the client's mailbox. It names houses by address, and never carries an owner's name or address, an agent's email address, or the words of any email or letter.
+
+- `GET /v1/property/summaries` answers `{ "summaries": [ { "id", "title", "at" } ] }`, newest first. Each is read with `GET /v1/outputs/:id` (Markdown).
+- `POST /v1/rooms/<floor>:property/run` writes one now (202 `{ "runId" }`; 409 `kill_switch`).
+
+The schedule is config: `{ "live": true, "daily_at": "08:00", "days": [5] }`. `days` is optional on any room's schedule: the days of the week it runs on, 1 for Monday to 7 for Sunday. With no list a room runs every day, as before. A list that is not valid means the room never runs.
+
+## Not built
+
+No route buys a title: `property.buy_title` exists as an action with its ceiling and cap, and its connector is an interface with a stub. No SMS. No email is sent to tell the client a summary is ready.

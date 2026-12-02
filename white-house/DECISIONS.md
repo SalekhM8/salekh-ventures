@@ -953,3 +953,103 @@ Drafted, approved and shown as usual; nothing is executed, and the card says to 
 - Follow-ups, like call notes, are not yet covered by the 90 day purge.
 - A yes to a follow-up that the gateway then held back (kill switch, cap) is tried again only when Salekh presses Send again, within the 24 hours an approval lasts.
 
+
+## Client tenant: Property room (runner), 2 Dec 2026
+
+The runner side of the first outside client (CLIENT_TENANT_PLAN.md, steps 1 to 11), built locally on the branch `client-tenant-mike`. Nothing was deployed, no hosted service was touched, no account was created, no email or letter was sent. The site, the image and the deployment steps (12 to 20) are not started.
+
+**Salekh has not yet answered the plan's decisions.** Everything below was built on the plan's recommended defaults, and each one is his to confirm or change: a separate service and database per client; the client is the approver and the owner has no approval rights on the client's tenant; drafting by code templates with no model; a ceiling of rung 2 on all three Property actions; agent contact details typed by a person or supplied in the list file.
+
+### State of verification when this was written
+
+`npm test` on a throwaway Postgres 16: 367 tests, 367 passed on the final run (319 were there before; 48 are new). One test that was there before, "calls to the search tool are spaced out" in `outreach.test.js`, measures real time between two calls and allows a tenth of a second: it failed in two of six full runs, and once in three runs of its own file alone, while another program was using the machine heavily. It does not touch anything changed here. `npm run check-schemas` was not run against the API: it needs the real model key, which this build was told not to touch, and no schema in `src/outreach/stages.ts` was changed. The tests ran on a private throwaway cluster made for the purpose (the development cluster in `white-house/.dev/pg` was not running and was left alone, so nothing in `wh_dev` was read or changed).
+
+### CT1. One service and one database per client, so the process stays single-tenant
+
+No multi-tenant change was made to the runner. A client's runner is the same code started with `WH_TENANT_PROFILE=property-client`. Reason: BRIEF section 15 item 2, and P3 ("the real wall between clients is one database per client").
+
+### CT2. The profile
+
+`WH_TENANT_PROFILE` is `house` (the default, unchanged) or `property-client`; any other value stops the start. The client profile seeds one floor, `<tenant slug>-property`, with one room, `property`; the client as a member with role `approver` and `may_approve` true (`WH_CLIENT_NAME`, `WH_CLIENT_EMAIL`, never in the repo); the owner with `may_approve` false; rung 2 for the three actions; the allowances in CT9; the Friday schedule; a budget (CT10). No outreach setting, no outreach schedule, no agent. Nothing is ever carried over to a client's tenant (`WH_BOOTSTRAP_CONFIG` is refused there). A tenant is one kind for good: a start that would turn a house into a client's tenant, or the reverse, is refused. The client and the owner must be different people (the same email is refused).
+
+### CT3. A client's service refuses to start with anything of the owner's
+
+Checked before the database is touched and again before the server starts: any of the owner's variables present (the test mailbox, Places, Companies House, PostHog, the search tool, the outreach switches, and any `ANTHROPIC_API_KEY*`), `WH_TENANT_SLUG`, `WH_TENANT_NAME`, `WH_CLIENT_NAME` or `WH_CLIENT_EMAIL` missing, or `WH_REQUIRE_MEMBER` not `1`. One line, naming variables and never a value. On a client's service none of the owner's connectors is built, the outreach timers are not started and the Engineering watcher does not run. This is the runner half of the plan's step 16; the image half (no `businesses/` folders of the owner's in a client's image) is not done.
+
+### CT4. Who is signed in (closes H14 for a client's runner)
+
+With `WH_REQUIRE_MEMBER=1` every `/v1` call carries `x-wh-member`, which must be an active member of this runner's tenant, or the answer is 401. What the call does is recorded as that member: the runtime's "acting owner" is now "the signed-in member, or the first owner when the runner is not told". Unset, the header is ignored and nothing changes. Something only an owner may do, asked by another member, answers 403 `not_permitted` (it used to be a 500, which nobody could reach while there was one person). **The header is trusted because the token is: the site's server must set it from the signed session and never from the browser. That is the site's step 13 and is not built.**
+
+### CT5. The owner cannot approve on a client's tenant
+
+Held in three places: the seed (`may_approve` false), the existing approver check in `decideApproval` (`wrong_account`), and the cards' own routes, which refuse before anything else. Interested and Pass are the client's alone as well. The owner can import the list, read everything, prepare drafts, type an agent's or a title's details, set the letter wording and lift the kill switch. The figure of an offer can be set only by a member who may approve.
+
+### CT6. Migration 0023
+
+`properties`, `property_decisions`, `property_messages`, `property_letters`, with the row security and grants pattern of every table before them and no delete for anyone. A decision is append only. The database itself refuses: a `price_kind` other than the two; an agent or a listing on a house that is not on the market; a pass without a reason; an email that waits or goes without an address, or an offer without its figure; a letter that waits or goes without the owner's name, address and PDF; anything in `sending` or `sent` whose yes was not given in live mode. `suppressions` gains the kind `postal_address`. **It will also be applied to the owner's database on its next deploy**: four empty tables and one wider check there.
+
+### CT7. Individuals are post only, by the shape of things
+
+`property_letters` has no column for an email address or a telephone number, the action's payload has no field for one, and the routes refuse a request that carries one. Tested.
+
+### CT8. The import
+
+The file as it is printed from (a JSON list), or `{ version, houses }`. Checked whole first; one bad house and nothing is stored. `price_kind` is exactly `asking` or `its value today`. A house is known by its address (lower case, no punctuation, postcode with no space). Never deletes. An unknown field is refused, so nothing unexpected rides in with the sheet. The whole row is kept as `sheet` and the house's deal sheet is drawn from that alone: the runner does no sums on it. (In the real list one house's all-in figure is £1 away from the sum of its parts: rounding where the list is made. The runner shows the file's figure.) Optional `agent_name` and `agent_email` are accepted for a house on the market, for when the list's maker supplies them. Owner only, because the server has no shell. This route alone takes up to 1 MB.
+
+The test fixture is a copy of the real list with every address, street, postcode, postcode sector and listing link replaced by made-up ones (`runner/test/fixtures/property-list.json`). The figures are the real ones.
+
+### CT9. Three actions, ceiling rung 2, and their caps
+
+`property.send_agent_email`, `property.post_letter`, `property.buy_title`: ceiling rung 2 in code, private payloads, not undoable. Reason: BRIEF section 6, "anything legal, financial or contractual: 2". They are not on the production list in `action-types.ts` that the owner's gateway is built from by default; the runtime adds them and holds their connectors, as it does for the follow-up email.
+
+Seeded on a client's tenant: `agent_emails_per_day` 5 (the plan's figure) and `letters_per_day` 5. **The 5 for letters is a placeholder of mine, a count and not money, there so that a letter can be approved in dry run; Salekh to set it.** `title_pence_per_day` is **not seeded**: a money limit was not invented, and with no cap the gateway refuses the action.
+
+### CT10. A budget the room never spends
+
+The gateway will not act for a room with no daily budget. The Property room makes no model call, so nothing is ever spent against it. Seeded at £1 a day and marked as a placeholder, only so the gateway's check passes.
+
+### CT11. Emails to agents: templates, checks, and the offer
+
+Modelled on the follow-up email (F1 to F5) without the model. Three templates in `property/templates.ts`. The recipient is typed by a person or comes from the list file, and is kept on the house for next time; nothing looks one up. Checks on every draft and edit: a recipient, a subject, a message, nothing left in square brackets, no price in an enquiry or a viewing request. An offer must have a figure the client typed, the figure must stand in the message with no other money figure beside it, written in full, and the message must say "subject to contract". An offer above the asking price, or above the sheet's top price, is **warned and not blocked** (the plan left this open: decision 8). An edit voids the yes or the wait for one.
+
+**The wording of the three templates is mine and has not been signed off.** They state only what the house's row holds. Where only the client knows something (when they can view, their position as a buyer) the template has a part in square brackets, and a draft cannot be approved while one is left.
+
+### CT12. Dry run is the default, and a dry-run yes can never send
+
+`WH_PROPERTY_MODE` is `dry_run` unless it is exactly `live`. In dry run the client's mailbox is not built (its variables are not read), and the three actions get a connector that holds nothing and refuses. A yes is recorded as the client's and **used up in the same step** (`consumed_at`), and the row becomes `approved_not_sent`. So switching to live cannot send it: the gateway refuses a used approval. To be safe against a process dying between the yes and its closing, the mode is written on the row before the yes is recorded, the live connector sends only on a yes given in live mode, and the database refuses `sending` or `sent` otherwise. In live mode, pressing Send on something approved in dry run is a new yes through the gateway. An answer through the general approvals route to a spent approval is refused: it never becomes a new yes.
+
+Different from the follow-up email: when the mail server could not be reached the email goes back to wait for a new yes, because the gateway uses an approval up on the try. (From reading the code, a follow-up in that case is left "approved" on an approval that is already used, and so cannot then be sent. Noted here; not changed and not tested in this build.)
+
+### CT13. Letters
+
+Only for a house that is not on the market. The owner's name and address are typed in from the title by a person: no title details, no proposal. The PDF is made when the letter is put to wait, kept in the row, and its hash is in the payload, so what is approved is one exact file. It is written by hand in `property/pdf.ts` (no library): one plain page, black on white, one hairline.
+
+- **Typeface.** Helvetica, which every PDF reader carries. The printed list uses Fraunces and Inter; using them here means carrying the font files in the image and embedding them. Salekh to decide.
+- **The privacy wording is not written.** The letter carries a clearly marked placeholder block. In dry run such a letter may be approved (nothing is posted). In live mode it cannot wait for a yes, be approved or go, checked again in the connector. The owner stores the agreed wording with `POST /v1/property/letter-wording`; the code only refuses what is plainly not wording.
+- **The letter's own words** are a bare template: one sentence asking whether the owner would consider selling, and two parts in square brackets for the client to write (who they are and why they are writing; how to reach them). Not signed off.
+- **UK addresses only**, and one page only. No date line.
+- Post and title purchase are interfaces with stubs (`control/connectors/post.ts`, `title.ts`). No provider exists, so in live mode an approved letter stays approved and nothing is posted. **No route buys a title.**
+- A suppressed postal address (the owner's, or the house's own) stops a letter. A house the client passed on gets no letter and no email, and whatever was open for it is set aside.
+
+### CT14. The weekly summary and the scheduler's list of days
+
+A schedule may carry `days`, 1 for Monday to 7 for Sunday, in the tenant's time zone; with no list a room runs every day as before. A list that is not valid means the room never runs, so a mistake cannot turn "Fridays" into "daily". A Friday missed while the runner was down is not made up on Saturday. The summary is plain code, a run with no model and no cost, stored as an output. It names houses by address and never carries an owner's name or address, an agent's address, or any wording. Replies are reported as not known: the room does not read the client's mailbox. **Not built: the one-line email telling the client the summary is ready** (it needs the site and a sender).
+
+### CT15. A separate database is only a wall on a separate server, or with CONNECT taken from PUBLIC
+
+Found while writing the isolation test. On one Postgres server every login may connect to every database by default, and the roles `wh_agent`, `wh_gateway` and `wh_ui` are shared across the server. So a client's login could have connected to the owner's database on a shared server and read it by setting the owner's tenant id. The plan's "different database and passwords" is not enough by itself.
+
+What was done: the bootstrap now takes CONNECT on the database away from PUBLIC, always for a client's tenant, and for the owner's only when `WH_DB_LOCK=1` (so an existing deployment is not changed by this code arriving). The isolation test sets it on both sides and proves that neither side's logins can connect to the other's database. **Recommended all the same: a separate Postgres service for each client, not a second database on the owner's server**, and `WH_DB_LOCK=1` on the owner's service at its next deploy.
+
+### CT16. The isolation test, runner side
+
+`test/isolation.test.js` starts two real runner processes on two throwaway databases, each given exactly its own variables. Items 3 (each rejects the other's token; the client's runner answers 404 for the owner's output and rooms and says nothing of the owner's), 4 (neither side's logins reach the other's database), 5 (the client's process has none of the owner's variables and refuses to start with one; no mailbox is built in dry run) and 7 (a made-up client is created, a draft approved in dry run, its database dropped, and the owner's row counts are unchanged). Items 1, 2 and 6 belong to the site and the image.
+
+### Could not do, or worth knowing
+
+- The development cluster was not running; tests ran on a throwaway Postgres 16 started for this build only. The Mac's local runner was not started.
+- Not tested against Google: the client's mailbox is the existing Gmail API transport, tested against a stub.
+- Retention is not decided for title details, letters, declined houses, or the approval and audit rows that hold them (P14 is still open). Nothing here is purged.
+- Backups are still not confirmed (DEPLOY.md). That must be closed for a client's database before real use.
+- `runner/DEPLOY.md` is not updated: deployment is not part of this step. New variables, by name: `WH_TENANT_PROFILE`, `WH_CLIENT_NAME`, `WH_CLIENT_EMAIL`, `WH_REQUIRE_MEMBER`, `WH_PROPERTY_MODE`, `WH_DB_LOCK`.
+- On a client's runner the owner's other routes still exist. Those that name a room (follow-ups, plans, calls, enquiries) answer 404, because that tenant has no such rooms. `/v1/ask` stores what was typed and nothing reads it, there being no model there. The site's per-role path list (step 13) is what keeps a client to the Property routes.
