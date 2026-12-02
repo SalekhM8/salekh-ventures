@@ -23,6 +23,11 @@ import { isConnectionFailure, MailboxLoginError, MailboxUnreachableError, networ
  */
 
 export const GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.send", "https://www.googleapis.com/auth/gmail.readonly"] as const;
+/**
+ * For a CLIENT's mailbox: sending, and message metadata (headers and labels, never the body). With these the mailbox
+ * cannot be searched or read, so the read back is by the id Gmail gave the message when it was sent (`readBack: "by_id"`).
+ */
+export const GMAIL_CLIENT_SCOPES = ["https://www.googleapis.com/auth/gmail.send", "https://www.googleapis.com/auth/gmail.metadata"] as const;
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const API = "https://gmail.googleapis.com/gmail/v1/users/me";
 /** At least this long between two Gmail calls, so a round over many enquiries stays under Google's per-second quota. */
@@ -43,6 +48,12 @@ export interface GmailApiOptions {
   clientId: string;
   clientSecret: string;
   refreshToken: string;
+  /**
+   * "search" (the default): the read back and replies are found by searching the mailbox, which needs gmail.readonly.
+   * "by_id": for a client's mailbox, with the metadata permission only. No search is ever made: the read back looks at
+   * the one message this process sent, by its id, and replies are not read at all.
+   */
+  readBack?: "search" | "by_id";
   fetch?: typeof fetch;
   now?: () => number;
 }
@@ -66,6 +77,9 @@ export function createGmailApiMailbox(options: GmailApiOptions): Mailbox {
   const clock = options.now ?? Date.now;
   const domain = options.address.split("@")[1] ?? "localhost";
   let token: { value: string; until: number } | null = null;
+  const byId = options.readBack === "by_id";
+  /** The Gmail id of each message this process sent, by its Message-ID. Bounded: only the latest few are kept. */
+  const sentIds = new Map<string, string>();
 
   /** A call that never reached Google failed at the connection: nothing was handed over. */
   async function reach(url: string, init: RequestInit): Promise<Response> {
@@ -160,14 +174,28 @@ export function createGmailApiMailbox(options: GmailApiOptions): Mailbox {
       }
       // The Message-ID Gmail actually gave the message is read back, in case it replaced ours: replies are recognised by it.
       const stored = typeof sent?.id === "string" ? await api(`/messages/${encodeURIComponent(sent.id)}?format=metadata&metadataHeaders=Message-ID`).catch(() => null) : null;
-      return { messageId: header(stored, "message-id") || wanted };
+      const given = header(stored, "message-id") || wanted;
+      if (byId && typeof sent?.id === "string") {
+        if (sentIds.size >= 500) sentIds.delete(sentIds.keys().next().value as string);
+        sentIds.set(given, sent.id);
+      }
+      return { messageId: given };
     },
 
     async sentContains(messageId) {
+      if (byId) {
+        // No search: the one message this process sent, by Gmail's own id for it, and only its labels.
+        const id = sentIds.get(messageId);
+        if (!id) return false;
+        const message = await api(`/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=Message-ID`);
+        return Array.isArray(message?.labelIds) && (message.labelIds as unknown[]).includes("SENT");
+      }
       return (await search(`rfc822msgid:${messageId} in:sent`, 1)).length > 0;
     },
 
     async findReplies(query: ReplyQuery) {
+      // A client's mailbox is never read for replies: the client reads their own inbox.
+      if (byId) return [];
       const found = new Map<string, InboundMail>();
       const own = options.address.toLowerCase();
       // The conversation our own message is in, and nothing else of the mailbox.

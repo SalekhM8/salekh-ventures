@@ -269,7 +269,7 @@ export function mailboxFromEnv(env: Record<string, string | undefined>): Mailbox
  * null: not configured (or the same address as the test mailbox, which is refused). Follow-ups are then drafted and
  * approved but never sent: the card offers a copy to send by hand.
  */
-export function ownerMailboxFromEnv(env: Record<string, string | undefined>): { mailbox: Mailbox | null; why: string | null } {
+export function ownerMailboxFromEnv(env: Record<string, string | undefined>, options: { readBack?: "search" | "by_id" } = {}): { mailbox: Mailbox | null; why: string | null } {
   const address = env.OWNER_MAIL_ADDRESS?.trim();
   if (!address) return { mailbox: null, why: "OWNER_MAIL_ADDRESS is not set" };
   if (env.TEST_MAILBOX_ADDRESS && env.TEST_MAILBOX_ADDRESS.trim().toLowerCase() === address.toLowerCase()) {
@@ -279,5 +279,5 @@ export function ownerMailboxFromEnv(env: Record<string, string | undefined>): { 
   const clientSecret = env.OWNER_GMAIL_OAUTH_CLIENT_SECRET || env.GMAIL_OAUTH_CLIENT_SECRET;
   const refreshToken = env.OWNER_GMAIL_OAUTH_REFRESH_TOKEN;
   if (!clientId || !clientSecret || !refreshToken) return { mailbox: null, why: "the owner mailbox's OAuth client or OWNER_GMAIL_OAUTH_REFRESH_TOKEN is not set" };
-  return { mailbox: createGmailApiMailbox({ address, clientId, clientSecret, refreshToken }), why: null };
+  return { mailbox: createGmailApiMailbox({ address, clientId, clientSecret, refreshToken, ...(options.readBack ? { readBack: options.readBack } : {}) }), why: null };
 }

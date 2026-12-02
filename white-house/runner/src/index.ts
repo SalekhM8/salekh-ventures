@@ -167,7 +167,13 @@ function buildRuntime() {
  */
 function buildClientRuntime() {
   if (role === "standby") console.log("WH_ROLE=standby: this runner writes no summary and sends nothing.");
-  const client = clientMailboxFromEnv(env, propertyMode);
+  let client: ReturnType<typeof clientMailboxFromEnv>;
+  try {
+    client = clientMailboxFromEnv(env, propertyMode);
+  } catch (err) {
+    console.error(`NOT STARTED: ${err instanceof Error ? err.message : "the mailbox settings are not valid"}`);
+    process.exit(1);
+  }
   console.log(propertyMode === "live"
     ? (client.mailbox
       ? "property: LIVE. The client's mailbox is connected: an approved email to an estate agent is sent from it."
