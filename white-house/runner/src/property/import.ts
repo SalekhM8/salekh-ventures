@@ -55,6 +55,9 @@ export const houseSchema = z.strictObject({
   comps: text(300),
   agent_name: text(120).min(1).optional(),
   agent_email: z.string().max(254).regex(EMAIL).optional(),
+  /** Two ratings out of five, when the list carries them: how likely the house is to sell, and the profit. Shown as they are. */
+  sell_rating: z.number().int().min(1).max(5).optional(),
+  profit_rating: z.number().int().min(1).max(5).optional(),
 });
 
 export type ListHouse = z.infer<typeof houseSchema>;

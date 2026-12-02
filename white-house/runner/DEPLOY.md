@@ -153,3 +153,186 @@ If the address is an alias ("send mail as") of another Google account rather tha
 
 Set `WH_REQUEUE_UNSENT_SINCE=2026-11-17` (with the transport fixed) and redeploy. The log says how many were put back. Remove the variable afterwards; leaving it does no harm, since a row put back is no longer failed and every failure from now on records its reason.
 
+
+
+---
+
+# A client's service: the first client's Property room  (added 2 Dec 2026)
+
+A client gets **their own runner service and their own Postgres service**, in the same Railway project, built from the same image. The site is shared: it sends each signed-in person's requests to their own tenant's runner and to no other. Nothing below has been done yet. Variables are given by name only: you invent or copy the values, and none is ever pasted into a chat.
+
+`<SLUG>` below is the client's tenant slug in capitals with anything that is not a letter or digit as `_` (for the slug `mike`, `MIKE`).
+
+## What to have ready
+
+- The client's name and the email address they will sign in with.
+- A slug for their tenant: lower case letters, digits and hyphens (for example `mike`). Not `pending`, and not the owner's own slug.
+- A new uuid for their tenant id (any uuid generator).
+- Three new database passwords (16 characters or more, all different) and a new API token (32 characters or more). **New ones: never the owner's service's.**
+
+## In order, in one sitting
+
+### 1. The owner's own service first (one redeploy)
+
+This branch adds migrations 0023 to 0025 to the owner's database too (empty Property tables, and the two sign-up tables the site needs). Redeploy the owner's runner from this branch before anything else. The log line should say `3 migrations applied` (or however many are new).
+
+Optional but recommended on the owner's service: set `WH_DB_LOCK` to `1`. It closes the owner's database to every login but its own three. It matters only if two databases ever share one Postgres server, which the steps below avoid.
+
+Check: `GET /health` is ok, and the house opens as before.
+
+### 2. A new Postgres service for the client
+
+In the same Railway project: **New, Database, PostgreSQL.** A separate Postgres service, not a second database inside the owner's. (On one Postgres server every login can connect to every database unless told otherwise, so a separate service is the wall.) Note its private host, port, database name and its owner URL.
+
+**Backups:** switch on Railway's backups for this Postgres service and try one restore before the client uses it for anything real. This is still an open risk for the owner's database as well.
+
+### 3. A new runner service for the client
+
+In the same project: **New, GitHub repo**, the same repository, root directory `white-house`, the same Dockerfile. Set these variables on it, and only these:
+
+| Variable | | What it is |
+|---|---|---|
+| `WH_TENANT_PROFILE` | | `property-client`. Makes this a client's service: one Property room, no agents, no outreach. |
+| `WH_TENANT_ID` | | The new uuid. |
+| `WH_TENANT_SLUG` | | The client's slug. |
+| `WH_TENANT_NAME` | | The client's or their company's name. |
+| `WH_OWNER_NAME`, `WH_OWNER_EMAIL` | **S** (personal) | You. On this tenant you can see everything and change settings, and you cannot approve. |
+| `WH_CLIENT_NAME`, `WH_CLIENT_EMAIL` | **S** (personal) | The client: the one who approves. Must not be your own address. |
+| `WH_REQUIRE_MEMBER` | | `1`. Every call must say who is signed in. The service will not start without it. |
+| `WH_PROPERTY_MODE` | | Leave unset (dry run), or `dry_run`. **Do not set `live` yet.** In dry run nothing can be sent and no mailbox is built. |
+| `DATABASE_URL_ADMIN` | **S** | The NEW Postgres service's owner URL (its private one). |
+| `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME` | | The NEW Postgres service's private host, port and database name. |
+| `WH_DB_PASSWORD_AGENT`, `WH_DB_PASSWORD_GATEWAY`, `WH_DB_PASSWORD_UI` | **S** | The three new passwords. |
+| `WH_API_TOKEN` | **S** | The new token. |
+| `WH_TRUST_PROXY` | | `1`. |
+
+**Do not set on a client's service** (it refuses to start if it finds any, and names which): `TEST_MAILBOX_ADDRESS`, `TEST_MAILBOX_APP_PASSWORD`, `GMAIL_OAUTH_REFRESH_TOKEN`, `MAIL_TRANSPORT`, `GOOGLE_PLACES_API_KEY`, `COMPANIES_HOUSE_API_KEY`, `AGENT_REACH_BIN`, `POSTHOG_PERSONAL_API_KEY`, `POSTHOG_PROJECT_ID`, `POSTHOG_HOST`, `WH_BOOTSTRAP_CONFIG`, `WH_OUTREACH_SETTINGS_PATCH`, `WH_OUTREACH_ENABLED_TYPES`, `WH_ENQUIRY_RUNG`, `WH_REQUEUE_UNSENT_SINCE`, `WH_CLEAR_STOP`, `WH_REDRAFT_CARDS_SINCE`, or any `ANTHROPIC_API_KEY...`. If Railway offers to share variables across services, decline.
+
+Deploy it. In its log, look for these lines:
+
+```
+bootstrap: 25 migrations applied, 3 logins set, tenant ready (property client: one Property room, the client approves)
+members of this tenant: owner <uuid>, client <uuid>
+property: DRY RUN. Nothing can be sent or posted: a yes is recorded and that is all. No mailbox is built.
+white-house-runner listening on 0.0.0.0:<port> (API v1 on)
+```
+
+**Copy the two member ids from the second line.** They are ids, not secrets. If instead you see `NOT STARTED:` or `BOOTSTRAP FAILED`, the line says which variable is wrong or should not be there.
+
+Check: `GET /health` on the new service answers `{"status":"ok"}`. `GET /v1/house` with its token and no member answers 401.
+
+### 3a. Known gap: the image
+
+The client's container is built from the same image as yours, so it also contains the `businesses/` folders (your floors' notes). No route serves a file and the client's runner starts no agent, so nothing reads them, but they should not sit there. A client-only image is not built yet. Decide whether that blocks you; it is a small change to the Dockerfile.
+
+### 4. The site (Vercel): new variables, then one redeploy
+
+| Variable | | What it is |
+|---|---|---|
+| `HOUSE_SESSION_SECRET` | **S** | Already set. Leave it. Sessions made before this deploy stop working by themselves (see below). |
+| `HOUSE_OWNER_TENANT` | | Your own tenant's slug (`salekh`). Optional when it is `salekh`. |
+| `HOUSE_MEMBERS` | **S** (personal) | One line of JSON: you, once for each tenant you may open. See below. |
+| `WH_RUNNER_URL`, `WH_API_TOKEN` | **S** (the token) | Already set: your own runner. Leave them. |
+| `WH_RUNNER_URL_<SLUG>` | | The client's runner's public address (https, no trailing path). |
+| `WH_API_TOKEN_<SLUG>` | **S** | The client's runner's `WH_API_TOKEN`. |
+| `HOUSE_FROM_EMAIL` | | Optional. The address sign-in links come from. Otherwise `CONTACT_FROM_EMAIL` is used. |
+| `RESEND_API_KEY` | **S** | Already set. Sign-in links go through it. |
+
+`HOUSE_MEMBERS` is a JSON list. Each entry is one person on one tenant: their email, the tenant's slug, **their member id in that tenant's database**, and `owner` or `client`:
+
+```
+[{"email":"<you>","tenant":"salekh","member":null,"role":"owner"},
+ {"email":"<you>","tenant":"<client slug>","member":"<the owner id from the client runner's log>","role":"owner"}]
+```
+
+- For your own tenant the member may be `null`: your own runner does not ask who is signed in. For the client's tenant it must be the owner id from that runner's log.
+- **Do not put the client in `HOUSE_MEMBERS`.** The client signs up on the page and you approve them (step 5). That way letting someone in, or taking them out, needs no redeploy.
+- If the JSON cannot be read, nobody can sign in. It never falls back to anything. Check it with a JSON checker before saving.
+
+The site refuses to treat a client's runner address or token that equals your own as valid. Each tenant must have its own.
+
+Redeploy the site. **You will be signed out once**: sessions from before this change carried no identity, so they are no longer accepted. Sign in again at `/house/sign-in` with your email address. That is the safer of the two choices and needs no secret to be changed.
+
+Check: you can sign in and your house opens as before. `/house/property` shows an "Owner" strip with "Open <client slug>".
+
+### 5. Let the client in
+
+1. Ask the client to go to `/house/sign-in`, type their name and email address, and open the link they are sent. They then see "Your account is being set up" and nothing else.
+2. You: open `/house/accounts`. Their address is there, "Waiting for you" (it says "Has not opened the link" until they have). Type the client's tenant slug and **the client member id from the client runner's log**, and press Approve.
+3. The client signs in again. Their room opens.
+
+To take someone out: Revoke, on the same page. Their very next request is refused. Nothing is redeployed.
+
+### 6. Load their list
+
+At `/house/property`, press "Open <client slug>". In the Owner strip: choose the list file (`list.json`), type a version (for example `list_v1`), press "Load the list". It says how many houses were loaded. Only you can do this.
+
+### 7. Before telling the client it is ready
+
+- Sign in as yourself, open the client's room, and read three deal sheets against the printed list.
+- Confirm the bar at the top says "Dry run: nothing is sent".
+- On your own machine: `npm test` in `white-house/runner`, `npm run test:house` at the repository root, and `node e2e/house-local.mjs` (see the top of that file). All three should pass. The last one runs the whole path locally with two runners and the site.
+- After deploy, repeat by hand what the isolation tests do: signed in as the client (ask them, or use a second address of your own approved onto a throwaway tenant), `/house` and `/house/accounts` must not open, and the client's room must show only their houses.
+
+## What is deliberately not on yet
+
+- **Sending.** `WH_PROPERTY_MODE` stays unset. Before `live`: the client completes their mailbox's consent screen themselves (below), a data processing agreement is in place, and you say yes. Switching to live never sends anything approved in dry run: each must be approved again.
+- **Letters.** No post provider and no title provider exist. Letters can be drafted and approved in dry run; none can be posted. The privacy wording is a marked placeholder until you supply it (`POST /v1/property/letter-wording`, or ask for a page for it).
+- **Buying titles.** No route, no provider, no money cap seeded.
+
+## The client's mailbox, for later (not needed for dry run)
+
+`WH_CLIENT_MAIL_PROVIDER` on the client's service chooses `gmail` (the default) or `microsoft`. In both cases `OWNER_MAIL_ADDRESS` **on the client's service** is the CLIENT's address (the service holds one tenant, and its mailbox is the only one there).
+
+The client never gives anyone a password. On your Mac, in `white-house/runner`:
+
+```sh
+npm run build
+npm run mail-consent -- begin google      # or: begin microsoft
+```
+
+It prints an address. Send it to the client. They open it in their own browser, signed in to the mailbox the emails will go from, read what is asked, and say yes. Their browser then shows "cannot connect" (it was sent to an address on their own machine where nothing listens). That is expected. They copy the whole address from the address bar and send it back to you. Within the hour:
+
+```sh
+npm run mail-consent -- finish "<the address they sent back>"
+```
+
+It writes the refresh token into `runner/.env.railway` without printing it. Copy it to the client's service. What the client sends back is useless to anyone else: it cannot be exchanged without the half that stayed on your Mac.
+
+### Google (the client uses Gmail or Google Workspace)
+
+Your side, once, in the Google Cloud project you already have:
+
+1. OAuth consent screen: add the scopes `.../auth/gmail.send` and `.../auth/gmail.metadata`. **Not** `gmail.readonly`: a client's mailbox is never read.
+2. Either add the client's address as a **test user**, or set the app's publishing status to **In production**. While it is "Testing", **a refresh token stops working after 7 days** and the client would have to consent again each week. In production it can stay unverified for these scopes; Google then shows the client an "unverified app" page first.
+3. The OAuth client is the Desktop one you have. Its id and secret go on the client's service as `OWNER_GMAIL_OAUTH_CLIENT_ID` and `OWNER_GMAIL_OAUTH_CLIENT_SECRET`.
+
+On the client's service: `OWNER_MAIL_ADDRESS`, `OWNER_GMAIL_OAUTH_CLIENT_ID`, `OWNER_GMAIL_OAUTH_CLIENT_SECRET`, `OWNER_GMAIL_OAUTH_REFRESH_TOKEN`.
+
+What the client's screen will say it is asking for (from Google's documentation as I know it; **check it against the real screen the first time** and correct `CONSENT_SCREENS` in `src/mail-consent.ts`):
+
+- "Send email on your behalf"
+- "View your email message metadata such as labels and headers, but not the email body"
+
+It cannot read the words of any email, search the mailbox, or delete or change anything.
+
+### Microsoft (the client uses Microsoft 365 or Outlook)
+
+Your side, once, in the Microsoft Entra admin centre:
+
+1. **App registrations, New registration.** Supported account types: accounts in any organisational directory and personal Microsoft accounts (or narrower, if you know the client's kind).
+2. **Authentication, Add a platform, Mobile and desktop applications.** Redirect address: `http://localhost`. Allow public client flows: yes.
+3. **API permissions, Add, Microsoft Graph, Delegated:** `Mail.Send`, `Mail.ReadBasic`, `offline_access`. Nothing else. **Not** `Mail.Read` or `Mail.ReadWrite`.
+4. The application (client) id is `MS_OAUTH_CLIENT_ID`. A public client has no secret. If you register it as a confidential client instead, its secret is `MS_OAUTH_CLIENT_SECRET`.
+
+On the client's service: `WH_CLIENT_MAIL_PROVIDER` = `microsoft`, `OWNER_MAIL_ADDRESS`, `MS_OAUTH_CLIENT_ID`, `MS_OAUTH_REFRESH_TOKEN`, and optionally `MS_OAUTH_TENANT` (default `common`) and `MS_OAUTH_CLIENT_SECRET`.
+
+What the client's screen will say (from Microsoft's documentation as I know it; **check it against the real screen**):
+
+- "Send mail as you"
+- "Read your basic mail" (that a message exists, without its body or attachments)
+- "Maintain access to data you have given it access to"
+
+If the client's organisation does not let people consent for themselves, the screen says an administrator's approval is needed: their IT has to approve the app.
+
+**Not verified against Microsoft.** The transport is tested against a stub only. Watch the first real send: (1) whether the read-back confirms it (if Exchange replaces the message's id, the read-back says "not confirmed", and the gateway then drops that action to recommend-only until you raise it again); (2) Microsoft issues a new refresh token on each use and the token in the variable is not replaced by itself, so expect to repeat the consent within about 90 days unless that is built.

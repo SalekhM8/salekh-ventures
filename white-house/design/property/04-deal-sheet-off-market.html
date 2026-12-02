@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>9 Fixture Kestrel Row, ZZ9 9ZZ | Property | The White House (design)</title>
+<!-- STATIC DESIGN FOR SIGN-OFF. Nothing here is wired up. Addresses are made up; the figures are the fixture's. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300;9..144,400&family=Inter:wght@400;500;600&display=swap">
+<style>
+:root{--ink:#1a0e0b;--surface:#faf3ee;--panel:#ecd5c6;--light:#f6e7dd;--blush:#e8c7b5;--terracotta:#b03a2a;--muted:#4a3b34;--soft:#7a6a62;
+  --waiting:#8a5200;--done:#1c7046;--failed:#a8231b;--serif:"Fraunces",Georgia,serif;--sans:"Inter",ui-sans-serif,system-ui,sans-serif}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--surface);color:var(--ink);font:400 15px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+h1,h2,h3,p,ul,ol{margin:0}ul,ol{padding:0;list-style:none}
+a{color:inherit}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--blush);background:#fff}
+.brand{font:400 20px/1 var(--serif);letter-spacing:-.02em;white-space:nowrap}
+.brand span{font:600 10.5px/1 var(--sans);letter-spacing:.18em;text-transform:uppercase;color:var(--terracotta);margin-left:10px}
+.who{font:400 13px/1.3 var(--sans);color:var(--muted);text-align:right}
+.who{min-width:0}
+.who .name{display:block;max-width:52vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.who .state{display:block;white-space:nowrap}
+@media (max-width:480px){.bar{padding:14px 16px}.brand{font-size:17px}.brand span{margin-left:7px;letter-spacing:.14em}.who,.who .state{font-size:12px}}
+.wrap{max-width:1040px;margin:0 auto;padding:22px 16px 56px}
+.narrow{max-width:720px}
+h1{font:300 34px/1.1 var(--serif);letter-spacing:-.025em;text-wrap:balance}
+h2{font:300 24px/1.15 var(--serif);letter-spacing:-.02em}
+.lede{margin-top:8px;color:var(--muted);font-size:15px;max-width:62ch}
+.label{font:600 10.5px/1.4 var(--sans);letter-spacing:.18em;text-transform:uppercase;color:var(--terracotta)}
+.small{font:400 13px/1.45 var(--sans);color:var(--soft)}
+.card{background:#fff;border:1.5px solid var(--blush);border-radius:16px;padding:16px;overflow-wrap:anywhere}
+.panel{background:var(--panel);border-radius:12px;padding:12px 14px}
+.note{background:var(--light);border-radius:12px;padding:12px 14px;font:400 14px/1.5 var(--sans);color:var(--ink)}
+.pill{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border-radius:999px;border:1.5px solid var(--ink);background:transparent;color:var(--ink);font:600 14px/1 var(--sans);text-decoration:none;white-space:nowrap}
+.pill.k{background:var(--ink);color:var(--surface)}
+.pill.s{min-height:36px;padding:0 14px;font-size:13px}
+.pill.off{opacity:.45}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+.link{font:600 13.5px/1.4 var(--sans);text-decoration:underline}
+.field{display:block;width:100%;padding:10px 12px;border-radius:12px;border:1.5px solid var(--blush);background:var(--surface);color:var(--ink);font:400 16px/1.45 var(--sans)}
+.field.area{white-space:pre-wrap;min-height:120px}
+.flabel{display:block;font:600 13px/1.4 var(--sans);color:var(--muted);margin:12px 0 4px}
+.state{font:600 13px/1.4 var(--sans)}
+.state.waiting{color:var(--waiting)}.state.done{color:var(--done)}.state.failed{color:var(--failed)}.state.idle{color:var(--soft)}
+/* Two ratings out of five: plain marks in the ink colour, with the number beside them. */
+.rate{display:flex;align-items:center;gap:8px;font:400 13px/1.2 var(--sans);color:var(--muted)}
+.rate b{font-weight:600;color:var(--ink);min-width:92px}
+.marks{display:inline-flex;gap:4px}
+.marks i{width:10px;height:10px;border-radius:50%;border:1.5px solid var(--ink);display:block}
+.marks i.f{background:var(--ink)}
+.rates{display:grid;gap:6px;margin-top:12px}
+.price{font:300 26px/1 var(--serif);letter-spacing:-.02em;white-space:nowrap}
+.head{display:flex;justify-content:space-between;gap:14px;align-items:flex-start}
+.addr{font:300 20px/1.2 var(--serif);letter-spacing:-.02em}
+.n{font:600 13px/1 var(--sans);color:var(--soft);margin-right:8px}
+.grid{display:grid;gap:12px;margin-top:16px}
+table{width:100%;border-collapse:collapse;font:400 14px/1.4 var(--sans)}
+td{padding:7px 0;border-bottom:1px solid var(--blush);vertical-align:top}
+tr:last-child td{border-bottom:0}
+td.r{text-align:right;white-space:nowrap;padding-left:14px;font-variant-numeric:tabular-nums}
+tr.t td{font-weight:600}
+.bul{display:grid;gap:6px;margin-top:6px;padding-left:18px;list-style:disc;font-size:14px}
+.sec{margin-top:18px}
+.two{display:grid;gap:16px;margin-top:16px}
+.filters{display:flex;gap:8px;overflow-x:auto;margin-top:16px;padding-bottom:2px}
+.md h2{margin-top:22px;font:300 22px/1.2 var(--serif)}
+.md ul{list-style:disc;padding-left:20px;display:grid;gap:5px;margin-top:8px;font-size:15px}
+.md ul ul{margin-top:5px;color:var(--muted)}
+.side li{padding:10px 0;border-bottom:1px solid var(--blush);font-size:14px}
+.side li:last-child{border-bottom:0}
+.center{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px}
+@media (min-width:860px){
+  .wrap{padding:32px 28px 72px}
+  h1{font-size:44px}
+  .grid.c2{grid-template-columns:1fr 1fr}
+  .two{grid-template-columns:1.05fr 1fr;gap:28px}
+  .card{padding:20px 22px}
+  .split{display:grid;grid-template-columns:240px 1fr;gap:32px;align-items:start}
+}
+</style></head><body>
+<header class="bar"><div class="brand">The White House<span>Property</span></div><div class="who"><span class="name">client@fixture-client.example.test</span><span class="state waiting">Dry run: nothing is sent</span></div></header>
+
+<main class="wrap">
+  <a class="link" href="#">All houses</a>
+  <div class="card" style="margin-top:12px">
+    <div class="head">
+      <div><p class="label">Not on the market</p><h1 style="margin-top:6px;font-size:30px">9 Fixture Kestrel Row, ZZ9 9ZZ</h1><p class="small" style="margin-top:6px">Semi-detached · 94 m² · not on the market</p></div>
+      <div style="text-align:right"><div class="price" style="font-size:30px">£177,000</div><div class="small">its value today</div></div>
+    </div>
+    <div class="rates">
+  <div class="rate"><b>Likely to sell</b><span class="marks" aria-hidden="true"><i class="f"></i><i class="f"></i><i class="f"></i><i></i><i></i></span><span>3 of 5</span></div>
+  <div class="rate"><b>Profit</b><span class="marks" aria-hidden="true"><i class="f"></i><i class="f"></i><i></i><i></i><i></i></span><span>2 of 5</span></div>
+</div>
+    
+    <p class="note sec">This house is not for sale. The price is our valuation of it today, not an asking price. The only way to reach the owner is a letter.</p>
+    <div class="sec">
+      <p class="label">Write to the owner</p>
+      <div class="row" style="margin-top:8px"><a class="pill">Send a letter</a></div>
+      <p class="small" style="margin-top:8px">By post only. It opens a draft for you to read and change. Nothing is posted without your yes.</p>
+    </div>
+    <div class="sec" style="padding-top:14px;border-top:1px solid var(--blush)">
+      <p class="label">Your decision</p>
+      <div class="row" style="margin-top:8px"><a class="pill k">Interested</a><a class="pill">Pass</a></div>
+    </div>
+  </div>
+  
+  <div class="card" style="margin-top:12px">
+    <p class="label">The owner, from the title register</p>
+    <p style="margin-top:6px;font-size:14px">Not entered yet. Type the owner's name and address exactly as the title gives them. A letter cannot be put to you without them.</p>
+    <div class="two" style="margin-top:4px;gap:10px">
+      <div><span class="flabel">Owner's name</span><div class="field" style="color:var(--soft)">As on the title</div><span class="flabel">Title number (if you have it)</span><div class="field" style="color:var(--soft)">For example ZZ123456</div></div>
+      <div><span class="flabel">Address to post to, one line per line</span><div class="field area" style="color:var(--soft);min-height:122px">House and street
+Town
+Postcode</div></div>
+    </div>
+    <div class="row" style="margin-top:12px"><a class="pill s k">Save</a></div>
+  </div>
+  <div class="card" style="margin-top:12px">
+    <div class="two" style="margin-top:0">
+      <div>
+        <p class="label">The play: Refurbish and sell</p>
+        <p style="margin-top:6px;font-size:14px">Value after works: top quarter of 9 semi-detached sales on this street since 2024.</p>
+        <p class="small" style="margin-top:4px">Our valuation of this house (same figure as below): worth £177,000 as it stands. Back-tested (London 2016-21).</p>
+        <p class="label sec">Watch for</p>
+        <ul class="bul"><li>Nothing specific on record.</li></ul>
+        <p class="label sec">Same street, sold since 2024</p>
+        <table style="margin-top:4px"><tr><td>100 Fixture Kestrel Row</td><td class="r">2026-05</td><td class="r">£245,000</td></tr><tr><td>101 Fixture Kestrel Row</td><td class="r">2025-12</td><td class="r">£282,000</td></tr><tr><td>102 Fixture Kestrel Row</td><td class="r">2025-10</td><td class="r">£365,000</td></tr><tr><td>103 Fixture Kestrel Row</td><td class="r">2025-10</td><td class="r">£225,000</td></tr></table>
+      </div>
+      <div>
+        <p class="label">The numbers at its value today</p>
+        <div style="margin-top:4px"><table>
+  <tr><td>Purchase</td><td class="r">£177,000</td></tr><tr><td>Stamp duty</td><td class="r">£9,890</td></tr><tr><td>Legal</td><td class="r">£3,000</td></tr>
+  <tr><td>Works</td><td class="r">£18,800</td></tr><tr><td>Selling costs</td><td class="r">£5,302</td></tr><tr class="t"><td>All in</td><td class="r">£213,992</td></tr>
+  <tr><td>Value after</td><td class="r">£265,000</td></tr><tr class="t"><td>Profit</td><td class="r">£51,000</td></tr><tr><td>Return on total in</td><td class="r">24%</td></tr>
+  <tr><td>Break-even price</td><td class="r">£224,000</td></tr><tr><td>Most to pay for your return</td><td class="r">£183,000</td></tr></table></div>
+      </div>
+    </div>
+  </div>
+</main>
+</body></html>

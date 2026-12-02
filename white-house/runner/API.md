@@ -388,3 +388,31 @@ The schedule is config: `{ "live": true, "daily_at": "08:00", "days": [5] }`. `d
 ## Not built
 
 No route buys a title: `property.buy_title` exists as an action with its ceiling and cap, and its connector is an interface with a stub. No SMS. No email is sent to tell the client a summary is ready.
+
+
+## Templates the client edits  (added 2 Dec 2026)
+
+Kinds: `enquire`, `viewing`, `offer` (a subject and a message), `letter` (the message only), `contact` (one line saying how to reach the client). Placeholders are written `{{address}}`; the fixed list is `address`, `asking_price`, `offer_figure` (an offer only), `client_name`, `client_contact`, `agent_name`, `listing_link`, and `owner_name` (a letter only). Anything else in curly brackets is refused.
+
+- `GET /v1/property/templates` answers `{ "templates": [ { "kind", "version" (0: the default, never saved), "isDefault", "subject", "body", "placeholders": [...], "locked": [ { "name", "text" } ], "problems": [...], "changedAt", "changedBy" } ] }`. `locked` is what is fixed and shown beside the editor but is not part of the template: for a letter, its closing (which names the sender) and the privacy block; for an offer, the rule it must keep.
+- `GET /v1/property/templates/:kind` answers `{ "template", "history": [ { "version", "change": "saved | reset", "by", "at" } ] }`, newest first.
+- `POST /v1/property/templates/:kind` body `{ "subject", "body" }` (`{ "body" }` for `letter` and `contact`). The client only (403 otherwise). 422 with what is wrong when a rule is broken. Each save is a new version; saving the same words again is not.
+- `POST /v1/property/templates/:kind/reset` puts the default words back, as a new version.
+- `POST /v1/property/templates/:kind/preview` body `{}` (the words in force) or `{ "subject", "body" }` (words not saved yet). Answers `{ "preview": { "subject", "body", "privacy"? } | null, "problems": [...], "note" }`, filled with a made-up house. Saves nothing.
+
+The rules, checked on every save and again every time a draft is built: known placeholders only; an offer says "subject to contract" and states `{{offer_figure}}` in its message; no link but `{{listing_link}}`; no money figure typed in; a subject of at most 120 characters, an email of at most 3,000, a letter of at most 2,000, a contact line of at most 200 on one line. A stored template that breaks a rule is not used: drafting from it answers `409 template_not_valid`. **Saving a template never changes a draft that already exists.**
+
+An import may carry two optional ratings per house, `sell_rating` and `profit_rating` (whole numbers 1 to 5). They are kept in `sheet` and shown as they are.
+
+## Sign-ups  (added 2 Dec 2026, the owner's runner only)
+
+Kept in the owner's database. On a client's runner every one of these answers 404. **They return or take personal data on purpose** (an email address, a typed name): never cached or logged. The site's server is the only caller; the browser reaches only the list and the two decisions, through the proxy, as the owner.
+
+- `POST /v1/accounts/signup` body `{ "email", "name"? }`. Someone asked for a sign-in link. Answers `{ "status": "pending", "send": true | false }`, `{ "status": "approved", "send": true, "tenant", "member" }` or `{ "status": "revoked", "send": false }`. A new address becomes a pending account. `send` is false past a cap: 3 links a day to one address that is not approved, 20 new accounts a day in all.
+- `POST /v1/accounts/verified` body `{ "email" }`. The emailed link was opened: the address is theirs.
+- `POST /v1/accounts/lookup` body `{ "email" }`. Answers `{ "status": "unknown | pending | revoked" }` or `{ "status": "approved", "tenant", "member" }`. The site's proxy asks this on every request a client makes.
+- `GET /v1/accounts` answers `{ "accounts": [ { "id", "email", "name", "status", "verified", "tenant", "member", "askedAt", "decidedAt" } ] }`, those waiting first.
+- `POST /v1/accounts/:id/approve` body `{ "tenant": "<client's tenant slug>", "member": "<their member id there>" }`. 409 `address_not_verified` until their link has been opened. An approved account is always a client of one tenant.
+- `POST /v1/accounts/:id/revoke`. Takes effect on that person's next request.
+
+A client's runner prints its two member ids at start (`members of this tenant: owner <uuid>, client <uuid>`): the site is told the first in `HOUSE_MEMBERS`, and the second when the client's account is approved.

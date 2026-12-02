@@ -55,14 +55,15 @@ export function parseMembers(env: Env): Map<string, Identity[]> {
   for (const entry of list as { email?: unknown; tenant?: unknown; member?: unknown; role?: unknown }[]) {
     const email = addressKey(entry?.email);
     const ok = email !== null && typeof entry.tenant === "string" && TENANT.test(entry.tenant)
-      && typeof entry.member === "string" && UUID.test(entry.member)
+      // A member id, always, except for the owner on their own tenant, whose runner does not ask who is signed in.
+      && ((typeof entry.member === "string" && UUID.test(entry.member)) || (entry.member === null && entry.role === "owner" && entry.tenant === home))
       && (entry.role === "owner" || entry.role === "client")
       // A client belongs to a client's tenant. Nobody but an owner is ever on the owner's own.
       && !(entry.role === "client" && entry.tenant === home) && entry.tenant !== "pending"
       && !seen.has(`${email}|${entry.tenant}`);
     if (!ok) return out; // empty
     seen.add(`${email}|${entry.tenant}`);
-    built.set(email as string, [...(built.get(email as string) ?? []), { email: email as string, member: (entry.member as string).toLowerCase(), tenant: entry.tenant as string, role: entry.role as Identity["role"] }]);
+    built.set(email as string, [...(built.get(email as string) ?? []), { email: email as string, member: typeof entry.member === "string" ? entry.member.toLowerCase() : null, tenant: entry.tenant as string, role: entry.role as Identity["role"] }]);
   }
   // The owner's own tenant first: that is where the owner lands on signing in.
   for (const [email, ids] of built) out.set(email, [...ids].sort((a, b) => Number(b.tenant === home) - Number(a.tenant === home)));

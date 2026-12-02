@@ -1,0 +1,72 @@
+/* The Property room. These are the rules of the signed-off static designs (white-house/design/property), kept
+   word for word so that a change to a design is a small change here. Tokens are those of
+   src/components/house3d/model.ts: C, SERIF (Fraunces), SANS (Inter), and the three state colours for text.
+   Plain and calm: no gradients, no glows, no pulsing, no grids. */
+.prop{--ink:#1a0e0b;--surface:#faf3ee;--panel:#ecd5c6;--light:#f6e7dd;--blush:#e8c7b5;--terracotta:#b03a2a;--muted:#4a3b34;--soft:#7a6a62;
+  --waiting:#8a5200;--done:#1c7046;--failed:#a8231b;--serif:var(--font-fraunces),Georgia,serif;--sans:var(--font-inter),ui-sans-serif,system-ui,sans-serif;
+  min-height:100dvh;background:var(--surface);color:var(--ink);font:400 15px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+.prop *{box-sizing:border-box}
+.prop h1,.prop h2,.prop h3,.prop p,.prop ul,.prop ol{margin:0}
+.prop ul,.prop ol{padding:0;list-style:none}
+.prop a{color:inherit}
+.prop button{font:inherit;color:inherit;cursor:pointer}
+.prop button:disabled{cursor:default}
+.prop .bar{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--blush);background:#fff}
+.prop .brand{font:400 20px/1 var(--serif);letter-spacing:-.02em;white-space:nowrap}
+.prop .brand span{font:600 10.5px/1 var(--sans);letter-spacing:.18em;text-transform:uppercase;color:var(--terracotta);margin-left:10px}
+.prop .who{font:400 13px/1.3 var(--sans);color:var(--muted);text-align:right}
+.prop .who{min-width:0}
+.prop .who .name{display:block;max-width:52vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prop .who .state{display:block;white-space:nowrap}
+.prop .wrap{max-width:1040px;margin:0 auto;padding:22px 16px 56px}
+.prop .narrow{max-width:720px}
+.prop h1{font:300 34px/1.1 var(--serif);letter-spacing:-.025em;text-wrap:balance}
+.prop h2{font:300 24px/1.15 var(--serif);letter-spacing:-.02em}
+.prop .lede{margin-top:8px;color:var(--muted);font-size:15px;max-width:62ch}
+.prop .label{font:600 10.5px/1.4 var(--sans);letter-spacing:.18em;text-transform:uppercase;color:var(--terracotta)}
+.prop .small{font:400 13px/1.45 var(--sans);color:var(--soft)}
+.prop .card{background:#fff;border:1.5px solid var(--blush);border-radius:16px;padding:16px;overflow-wrap:anywhere}
+.prop .panel{background:var(--panel);border-radius:12px;padding:12px 14px}
+.prop .note{background:var(--light);border-radius:12px;padding:12px 14px;font:400 14px/1.5 var(--sans);color:var(--ink)}
+.prop .pill{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border-radius:999px;border:1.5px solid var(--ink);background:transparent;color:var(--ink);font:600 14px/1 var(--sans);text-decoration:none;white-space:nowrap}
+.prop .pill.k{background:var(--ink);color:var(--surface)}
+.prop .pill.s{min-height:36px;padding:0 14px;font-size:13px}
+.prop .pill.off,.prop .pill:disabled{opacity:.45}
+.prop .row{display:flex;flex-wrap:wrap;gap:8px}
+.prop .link{font:600 13.5px/1.4 var(--sans);text-decoration:underline;background:none;border:0;padding:0}
+.prop .field{display:block;width:100%;padding:10px 12px;border-radius:12px;border:1.5px solid var(--blush);background:var(--surface);color:var(--ink);font:400 16px/1.45 var(--sans)}
+.prop .field:focus{outline:none;border-color:var(--ink)}
+.prop textarea.field{min-height:120px;resize:vertical}
+.prop .field.bad{border-color:var(--failed)}
+.prop .flabel{display:block;font:600 13px/1.4 var(--sans);color:var(--muted);margin:12px 0 4px}
+.prop .state{font:600 13px/1.4 var(--sans)}
+.prop .state.waiting{color:var(--waiting)}.prop .state.done{color:var(--done)}.prop .state.failed{color:var(--failed)}.prop .state.idle{color:var(--soft)}
+/* Two ratings out of five: plain marks in the ink colour, with the number beside them. */
+.prop .rate{display:flex;align-items:center;gap:8px;font:400 13px/1.2 var(--sans);color:var(--muted)}
+.prop .rate b{font-weight:600;color:var(--ink);min-width:92px}
+.prop .marks{display:inline-flex;gap:4px}
+.prop .marks i{width:10px;height:10px;border-radius:50%;border:1.5px solid var(--ink);display:block}
+.prop .marks i.f{background:var(--ink)}
+.prop .rates{display:grid;gap:6px;margin-top:12px}
+.prop .price{font:300 26px/1 var(--serif);letter-spacing:-.02em;white-space:nowrap}
+.prop .head{display:flex;justify-content:space-between;gap:14px;align-items:flex-start}
+.prop .addr{font:300 20px/1.2 var(--serif);letter-spacing:-.02em}
+.prop .grid{display:grid;gap:12px;margin-top:16px}
+.prop table{width:100%;border-collapse:collapse;font:400 14px/1.4 var(--sans)}
+.prop td{padding:7px 0;border-bottom:1px solid var(--blush);vertical-align:top}
+.prop tr:last-child td{border-bottom:0}
+.prop td.r{text-align:right;white-space:nowrap;padding-left:14px;font-variant-numeric:tabular-nums}
+.prop tr.t td{font-weight:600}
+.prop .bul{display:grid;gap:6px;margin-top:6px;padding-left:18px;list-style:disc;font-size:14px}
+.prop .sec{margin-top:18px}
+.prop .rule{padding-top:14px;border-top:1px solid var(--blush)}
+.prop .two{display:grid;gap:16px;margin-top:16px}
+.prop .filters{display:flex;gap:8px;overflow-x:auto;margin-top:16px;padding-bottom:2px}
+@media (max-width:480px){.prop .bar{padding:14px 16px}.prop .brand{font-size:17px}.prop .brand span{margin-left:7px;letter-spacing:.14em}.prop .who,.prop .who .state{font-size:12px}}
+@media (min-width:860px){
+  .prop .wrap{padding:32px 28px 72px}
+  .prop h1{font-size:44px}
+  .prop .grid.c2{grid-template-columns:1fr 1fr}
+  .prop .two{grid-template-columns:1.05fr 1fr;gap:28px}
+  .prop .card{padding:20px 22px}
+}

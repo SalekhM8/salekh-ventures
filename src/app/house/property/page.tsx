@@ -1,21 +1,30 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { OwnerTools } from "@/components/property/OwnerTools";
+import { PropertyRoom } from "@/components/property/PropertyRoom";
 import { mayUseLiveHouse, SESSION_COOKIE } from "@/lib/houseAuth";
+import { identitiesFor, ownerTenant } from "@/lib/houseMembers";
+import "./property.css";
 
-/* A HOLDING PAGE, not the Property room. The room's screens are designed (white-house/design/property/) and wait
-   for the owner's sign-off before any of them is coded (BRIEF.md, standing instruction 9). Until then a signed-in
-   client lands here, and nobody else does: without a session this goes to sign-in. */
+/* A client's Property room. The session decides everything: nobody without one gets past sign-in, someone who
+   signed up and is not approved goes to the holding page, a client sees their own room, and the owner sees the
+   room of whichever client's tenant their session is on (with the two things only the owner does: loading a list,
+   and moving between tenants). */
 export const metadata = { title: "Property | The White House", robots: { index: false, follow: false } };
 
-export default async function PropertyPage() {
+export default async function PropertyPage({ searchParams }: { searchParams: Promise<{ house?: string }> }) {
+  const { house } = await searchParams;
   const identity = mayUseLiveHouse((await cookies()).get(SESSION_COOKIE)?.value);
   if (!identity) redirect("/house/sign-in");
+  if (identity.role === "pending") redirect("/house/pending");
+  if (identity.role === "client") return <PropertyRoom role="client" who={identity.email} initialHouse={house ?? null} />;
+  // The owner. Their own tenant has no Property room: they choose a client's.
+  const home = ownerTenant(process.env);
+  const tenants = identitiesFor(identity.email, process.env).map((i) => i.tenant).filter((t) => t !== home);
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-[#FBF3EE] px-4 text-[#1A1310]">
-      <div className="w-full max-w-md rounded-3xl border border-[#E9D3C8] bg-white p-7">
-        <h1 className="font-[family-name:var(--font-fraunces)] text-4xl font-light tracking-tight">Property.</h1>
-        <p className="mt-3 text-[15px] leading-relaxed text-[#4a3b34]">You are signed in. Your Property room is being set up and will open here.</p>
-      </div>
-    </main>
+    <>
+      <div className="prop" style={{ minHeight: 0 }}><OwnerTools here={identity.tenant} home={home} tenants={tenants} /></div>
+      {identity.tenant !== home && <PropertyRoom role="owner" who={`${identity.email} (owner, viewing ${identity.tenant})`} initialHouse={house ?? null} />}
+    </>
   );
 }

@@ -1053,3 +1053,107 @@ What was done: the bootstrap now takes CONNECT on the database away from PUBLIC,
 - Backups are still not confirmed (DEPLOY.md). That must be closed for a client's database before real use.
 - `runner/DEPLOY.md` is not updated: deployment is not part of this step. New variables, by name: `WH_TENANT_PROFILE`, `WH_CLIENT_NAME`, `WH_CLIENT_EMAIL`, `WH_REQUIRE_MEMBER`, `WH_PROPERTY_MODE`, `WH_DB_LOCK`.
 - On a client's runner the owner's other routes still exist. Those that name a room (follow-ups, plans, calls, enquiries) answer 404, because that tenant has no such rooms. `/v1/ask` stores what was typed and nothing reads it, there being no model there. The site's per-role path list (step 13) is what keeps a client to the Property routes.
+
+## Client tenant: the site, sign-up, templates and both mail providers, 2 Dec 2026 (later)
+
+Built on the same branch, `client-tenant-mike`, locally only. Nothing was deployed or pushed, no provider was called, no email or letter was sent. The Next.js documentation in `node_modules/next/dist/docs/` was read first, as `AGENTS.md` requires (route handlers, cookies, server functions, `after`, data security, backend for frontend).
+
+### The owner's decisions of 2 Dec 2026 (given through the coordinating session)
+
+These change the plan's defaults where noted.
+
+- **OD1. Two ratings out of five on every house**, "Likely to sell" (a house on the market is 5 of 5) and "Profit", in place of a tier or a score out of 100. Shown as plain filled and empty marks in the ink colour with the number beside them. *Built:* the import accepts two optional fields, `sell_rating` and `profit_rating` (whole numbers 1 to 5), and the room shows the ratings only when the list carries them. *Not done:* the list's maker does not produce them yet, so the real list shows none; the static designs use placeholder values.
+- **OD2. Both mail providers**, Gmail and Microsoft 365. *Built* (MP1 to MP3 below), tested against stubs only.
+- **OD3. Templates the client edits himself.** *Built* (TP1 to TP4 below).
+- **OD4. Self-serve sign-up in place of a pre-loaded address** (changes the plan's step 12, which had a fixed list in a variable). A new person is pending until the owner attaches them to a tenant; the mapping is kept server-side, not in a variable. *Built* (SU1 to SU5 below).
+- **OD5. An "auto outreach" setting the client switches himself** (changes the plan's decision 4, "ceiling of rung 2 on all three actions, permanently"). Enquiries and viewing requests to agents may go to rung 3 under conditions; offers never; letters only when every one of a list of conditions holds. **NOT BUILT YET.** Until it is, the code holds every Property action at rung 2: nothing goes without the client's yes.
+- **OD6. Notification emails to the client's sign-in address** (new houses, something waiting too long, a daily roll-up of automatic sends, the Friday summary), each of which the client can switch off. **NOT BUILT YET.**
+- **OD7. The client is to be able to sign in on 3 Dec.** The work was re-ordered so that sign-in, sign-up, the proxy, the core screens and the deployment steps came first.
+
+### SI1. A token says who it is for
+
+`src/lib/houseAuth.ts`. A link token and a session carry the address, the member id, the tenant's slug and the role inside what is signed (`v2.<payload>.<HMAC over kind and payload>`). Changing any of them breaks the signature; a link cannot be used as a session. Tested.
+
+### SI2. Sessions from before this change are no longer accepted (the safer of the two choices)
+
+The old session was `expires.signature` and named nobody. Honouring it as "the owner" would have kept a way in that carries no identity, on a site that now has more than one kind of person. They simply stop verifying, so **the owner signs in once more** after the site is deployed. No secret needs changing.
+
+### SI3. Who may sign in
+
+`HOUSE_MEMBERS` (a server variable, never in the repo) lists the owner, once for each tenant he may open, with his member id there. A list that cannot be read lets nobody in. While it is not set at all, `HOUSE_OWNER_EMAIL` works as before, for the owner's own tenant only. Clients are not put in it: they sign up (SU1).
+
+### SI4. The proxy
+
+`src/lib/houseProxy.ts`. The runner is chosen by the tenant in the signed session and by nothing the browser sends; `WH_RUNNER_URL_<SLUG>` and `WH_API_TOKEN_<SLUG>` per client. A tenant with no runner is answered 503 and is never given another's; a client's tenant whose address or token equals the owner's is refused. `x-wh-member` is set on the server. A closed list of paths per role: a client reaches their Property room, their own approvals, their summaries, outputs and templates, and nothing else; everything else is 404 here and is passed to no runner. Only these headers go to a runner: the token, the content type, the member. A letter's PDF passes through byte for byte. The list import takes 1 MB, from an owner; everything else 64 KB.
+
+### SI5. The site's tests, and the site's part of the isolation test
+
+The site had no tests. `npm run test:house` compiles the four plain modules and their tests with `tsc` and runs them with `node --test` (no new dependency). Isolation item 1 (a client's link gives only the client's session; a changed tenant or member fails; an unknown address gets nothing) and item 2 (with the client's session, the owner's runner is never called by any path, and no answer names anything of the owner's) are in `src/lib/house-tests/proxy.test.ts`.
+
+### SU1. Sign-up: pending until the owner approves
+
+Migration 0025, in the **owner's** database: `house_accounts` and `house_signups`. `runner/src/accounts.ts`, routes under `/v1/accounts` (404 on a client's runner). The sign-in page takes a name and an email address. An address the house does not know becomes a pending account and is sent a link; signed in, it sees `/house/pending` and the proxy answers 404 to everything without asking any runner anything.
+
+### SU2. Identity is the verified address, never the typed name
+
+The name is stored as a label for the owner to read. An account can be approved only after its link has been opened.
+
+### SU3. Approval is one address onto one tenant as one member, always as a client
+
+The owner approves at `/house/accounts` with the client's tenant slug and the client's member id (which a client's runner now prints at start). The site refuses a tenant that has no runner of its own, and the owner's own tenant. The site does not believe an account that claims the owner's tenant.
+
+### SU4. A revoke takes effect at once
+
+On every request from a client who is not in `HOUSE_MEMBERS`, the proxy asks the owner's runner what the account is now: it must be approved, for that very tenant, as that very member. Otherwise 401. If the owner's runner cannot be asked, the answer is 503: nobody is let in on a guess. **Cost:** one extra call to the owner's runner per client request.
+
+### SU5. Limits
+
+One link a minute per address (on the site, in memory, per server instance). In the owner's database: at most 3 links a day to an address that is not approved, and at most 20 new accounts a day in all. Past a cap the answer has the same shape and nothing is sent. The page says the same thing whatever happened.
+
+### UI1. The Property room is wired for the core screens, ahead of design sign-off
+
+Standing instruction 9 says design is signed off before UI is coded. The owner asked for the room to be usable on 3 Dec, so the core screens were built to the static designs class for class (`src/app/house/property/property.css` is the designs' own stylesheet), so that a change at sign-off is a small change. Built: the list, the deal sheet for a house on and off the market, Interested and Pass with a reason, the three email drafts and the letter draft with their yes in dry run.
+
+**Three things are in the running site that are not in the designs**, plain and in the same style, because the room cannot be run without them: the owner's strip above a client's room (open a client's room, go back, load a list), the owner's sign-ups page (`/house/accounts`), and the holding page for a pending account (now also a design). The owner should look at these too.
+
+### UI2. Not built in the room yet
+
+Templates, settings, the weekly summary's page, the suppression list. Their routes exist; their screens do not.
+
+### TP1. Templates are per tenant, versioned and append only
+
+Migration 0024, `property_templates`. The three emails, the letter and a contact line. The client's approver saves, resets and previews; each save is a new version in their name; nothing is changed or removed. The owner of a client's tenant reads only.
+
+### TP2. Rules no edit can remove, checked on save and again when a draft is built
+
+Placeholders from a fixed list only (`address`, `asking_price`, `offer_figure`, `client_name`, `client_contact`, `agent_name`, `listing_link`; and `owner_name` in a letter, which the list given did not have and a letter needs). An offer must say "subject to contract" and state `{{offer_figure}}`. No link but `{{listing_link}}`. No money figure typed into a template. Length limits. A stored template that breaks a rule is not used: the draft is refused (`template_not_valid`).
+
+### TP3. The letter's closing and privacy block are locked
+
+Neither is part of the template. The closing ("Yours sincerely," then the client's name, then their contact line if they have set one) is added by code, and the checks on a letter refuse a draft from which it was cut or changed. The privacy block is still the marked placeholder.
+
+### TP4. Saving a template touches no draft
+
+A draft is its own stored text with its own approval. Tested: a draft waiting, and one approved, keep their words and their approval when the template changes.
+
+One change to an earlier rule: an enquiry or viewing request may now state the **asking price** (it is the listing's own figure, and it is on the list of placeholders). Any other figure is still refused.
+
+### MP1. Microsoft Graph behind the same Mailbox interface
+
+`control/connectors/graph-mail.ts`. Sends as the signed-in user in MIME form, so the message carries an id of our making; reads back with one search of Sent Items for that id. `Mail.Send`, `Mail.ReadBasic`, `offline_access`. **Not verified against Microsoft.** If Exchange replaces the id the read-back says "not confirmed", and the gateway then demotes the action a rung (P11); the first real send must be watched. Microsoft issues a new refresh token on each use; nothing stores it yet.
+
+### MP2. Gmail for a client asks for less than the owner's mailboxes do
+
+`gmail.send` and `gmail.metadata`, not `gmail.readonly`: a client's mailbox is never searched or read. The read-back is by the id Gmail gave the message when it was sent. This answers the plan's decision 6 (read-back against the wording of the consent screen) with both: read-back, without "read all your email".
+
+### MP3. Consent in the client's own browser
+
+`npm run mail-consent`. The client opens the provider's own page; the PKCE verifier stays on the owner's machine; the token is written to a file and never printed; wider access than was asked for is refused. What each screen will say is written in `CONSENT_SCREENS` **from the providers' documentation as I know it, marked not verified**.
+
+### Could not do, or worth knowing
+
+- The local end-to-end run (`e2e/house-local.mjs`) cannot receive an email. Where the site would email a link, the script makes the link with the site's own code and a made-up secret, then opens it on the real site.
+- The sign-in address in the email is fixed in code (`https://www.salekhventures.com`), as before.
+- Link tokens are still not single use (15 minutes). An open item from before.
+- The client's image still carries the owner's `businesses/` folders (the image half of step 16).
+- Auto outreach (OD5) and notification emails (OD6) are not built. Migration 0025 holds only the sign-up tables; the tables those two need will be a later migration.
