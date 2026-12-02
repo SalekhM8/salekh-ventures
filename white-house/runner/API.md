@@ -438,3 +438,61 @@ POST /v1/property/import?version=list_v2
 - In the site, the owner's strip above the client's room has an optional box, "What the ratings mean": type or paste it there when loading the list and the site wraps the file as above.
 
 `GET /v1/property/houses` answers it as `"ratingsNote": "text or null"`, shown once above the filters, closed, behind a plain link "What the ratings mean" that opens it in place.
+
+## The client's settings, sending without asking, and notices  (added 2 Dec 2026)
+
+### `GET /v1/property/settings`
+
+Read by the client and by the owner. Answers:
+
+```
+{
+  "settings": {
+    "auto":   { "enquire": { "on": false, "since": null, "by": null }, "viewing": {...}, "letter": {...} },
+    "rules":  { "minProfitRating": null, "areas": [] },
+    "waitMinutes": 30,
+    "limits": { "agentEmailsPerDay": null, "lettersPerDay": null, "moneyPencePerMonth": null },
+    "notify": { "newHouses": true, "waiting": true, "waitingHours": 4, "autoSends": true, "weekly": true }
+  },
+  "version": 0, "changedAt": null,
+  "conditions": { "enquire": [ { "key": "mailbox", "ok": false, "text": "Your mailbox is connected" }, ... ], "viewing": [...], "letter": [...] },
+  "always": { "email": [...], "letter": [...] },
+  "mode": "dry_run", "stopped": false, "scheduled": 0
+}
+```
+
+There is no `offer` under `auto`, and there never will be: an offer always needs the client's yes.
+
+### `POST /v1/property/settings`
+
+The client's alone (the owner is answered 403). The body is any part of `settings` above, with `auto` given as plain true or false: `{ "auto": { "enquire": true } }`, `{ "waitMinutes": 20 }`, `{ "limits": { "agentEmailsPerDay": 5 } }`. An unknown key anywhere is refused (422), `auto.offer` among them. Limits: `waitMinutes` 5 to 1440; `minProfitRating` 1 to 5 or null; `areas` up to 60 postcode districts ("M20"); the daily limits 1 to 500 or null; `moneyPencePerMonth` in pence; `waitingHours` 1 to 72.
+
+Turning a switch on is refused unless every one of its conditions holds:
+
+| Answer | Meaning |
+|---|---|
+| 409 `cannot_turn_on:<kind>:<keys>` | These conditions do not hold (the `key`s from `conditions`). |
+| 409 `turn_it_off_first:<kind>:<keys>` | The switch is on, and this change would take away something it stands on. |
+| 409 `everything_is_stopped` | The kill switch is set. |
+
+Each change is a new version in `property_settings`. Turning a switch on or off also writes the rung of the action type behind it (3 or 2), in the client's name.
+
+### `POST /v1/property/templates/:kind/confirm`
+
+`enquire`, `viewing` or `letter`. The client says the template in force is right as it stands: a new version with the same words, marked `confirmed`. Needed before a letter may go without asking; for the two emails, saving their own wording does as well.
+
+### `GET /v1/property/suppressions`
+
+The room's do-not-contact list, newest first: `{ "suppressions": [ { "kind": "email", "value": "...", "reason": "...", "at": "..." } ] }`. The value is as it is matched (lower case; a postal address without punctuation).
+
+### What an email or a letter gains
+
+`"auto": true` when the client's setting drafted it, and `"sendsAt"`: when it will go without asking (only while its `status` is `"scheduled"`). On a scheduled one, `decision: "dont_send"` stops it, an edit turns it into an ordinary draft that waits for a yes, and `decision: "send"` sends it now as the client's own yes.
+
+### `POST /v1/kill-switch`
+
+On a client's tenant the client may set it (`{ "on": true }`) and may not clear it (403). The owner may do both.
+
+### Notices to the client
+
+Sent by the runner to the client's sign-in address when `NOTIFY_RESEND_API_KEY` and `NOTIFY_FROM_EMAIL` are set: new houses (one per import, with the count), something has waited for a yes for `waitingHours`, what was sent without asking (once, the day after), and the Friday summary. A count and a link (`WH_HOUSE_URL`), never an address, a name or a figure. Each is recorded in `property_notices` with what happened: `sent`, `switched_off`, `no_sender` or `failed` (a failed one is not tried again).

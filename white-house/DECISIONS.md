@@ -1183,3 +1183,40 @@ One change to an earlier rule: an enquiry or viewing request may now state the *
 ### Left alone, for the owner to decide: the cursor dot
 
 The small dot and ring that follow the pointer are the site's own `Cursor` component (`src/components/ui/Cursor.tsx`), put on every page by the root layout (`src/app/layout.tsx`). It shows on the Property room, the pending page and sign-in as well. It was not removed. To switch it off for the client's pages only, the smallest change is in that component: read the path (`usePathname` from `next/navigation`) and render nothing when it starts with `/house`. It already does nothing on touch screens and for people who ask for reduced motion.
+
+## Client tenant: notices, sending without asking, and the last screens, 2 Dec 2026 (night)
+
+### OD9. The owner's decision of 2 Dec 2026: an "auto outreach" setting per kind of message. How it was built
+
+This changes a default of the plan (every email and letter needs the client's yes). The yes-each-time action types are untouched: their ceiling is still rung 2 in code. What goes without asking goes under three NEW action types whose ceiling is rung 3: `property.send_agent_email_auto` (an enquiry or a viewing request; its shape cannot be an offer and cannot carry a figure), `property.post_letter_auto` and `property.buy_title_auto`. They share the caps of their hand-approved twins, so the gateway's daily cap counts both together.
+
+- **Who raises the rung.** The control layer said only an owner raises a rung. On a client's tenant the owner may not approve, and the person whose yes each email needs is the client. So there is one new, narrow function, `setStandingRung`: only for an action type marked `standing`, only by an active member who may approve, only to rung 3 (on) or rung 2 (off), UI role only. Tests were written with it. The gateway's own database login still cannot raise any rung.
+- **The conditions are code, checked three times**: when the client turns the switch on, when a house arrives, and again in the moment before each one goes. If one stops holding, the system turns the switch off itself (a settings version with no member and a reason), takes the rung back to 2, and turns what was waiting into ordinary drafts.
+- **"Newly arrived" means added to the list after the switch was (last) turned on.** Only this code makes a `scheduled` row, only for such a house, and the release checks it again. Nothing that was there before is ever sent by the switch: not an old draft, not an old house, not after the switch is turned off and on again.
+- **The wait** (30 minutes unless the client changes it, 5 minutes to a day). During it the client can stop it; change it, which makes it an ordinary draft needing a yes; or send it by hand.
+- **"Typed by the client"**: who typed an agent's address is now recorded (`properties.agent_typed_by`). An address the owner typed is not one an automatic email may use. When the client types the agent for a house that arrived after the switch was turned on, the enquiry is drafted then.
+- **One per house per kind, ever**: if there has been any enquiry for a house, by hand or not, there is no automatic one.
+- **The client's daily limit** counts every email to an agent that went that day, by hand or not, and holds back the automatic ones. What the client sends by hand is bounded by the gateway's cap, as before. One that is over the limit waits an hour at a time and goes another day: it is not dropped.
+- **Enquiries and viewing requests are separate switches** sharing one action type; the rung is 3 while either is on. With both on, a new house gets both emails. The Settings page does not warn about that; it should if the owner wants it to.
+- **Offers**: no switch, no automatic action type, and the database refuses an automatic offer.
+- **Letters**: every condition the owner listed, plus the client's rules. "Confirmed" is taken strictly for letters (saving is not confirming); for the two emails saving their own wording or confirming does. "Ten approved by hand" counts letters approved by the client in live mode AND posted: a yes in dry run posts nothing, so it is not counted. "Cancelled" is a letter the client approved and then said not to post. "Complained about" is an address a letter was posted to being put on the do-not-contact list afterwards. The automatic path buys the title through the gateway (one per house, ever), uses it only when it names one owner or several at one address, and otherwise leaves a draft for a person. The monthly money limit covers titles and post together and counts the postage of letters still waiting. **None of this can run today: there is no post provider, no title provider and no privacy wording.** It is tested against stubs only.
+- **The kill switch**: while it is set nothing is drafted and nothing is released; what was waiting becomes an ordinary draft, so nothing fires when it is cleared. The client may set it and may not clear it; the owner may do both.
+- **`approved_mode` on something sent this way is `live`**: it records the mode the go-ahead stood in, which for these is the mode they were released in. The database rule that nothing leaves without it is unchanged.
+
+### OD10. The owner's decision of 2 Dec 2026: emails that tell the client something
+
+Four, each with its own switch in Settings, all on to begin with: new houses (one per import, the count), something has waited for a yes (after 4 hours unless changed; one email however many, each thing once), what was sent without asking (once, the day after), and the Friday summary (when the schedule writes it, not when a person asks for one). **A count and a link, never an address, a name, a price or any wording**: the texts are fixed in code and only whole numbers and the room's address go into them.
+
+- **The sender is the runner's**, behind an interface, with the same mail service the site uses for sign-in links. That means a client's runner holds a key for that service. It is a new variable, not one of the owner's existing ones, and DEPLOY.md says to make a separate key for it. The alternative, the site polling each runner and sending, was more moving parts for the same result.
+- A notice that fails is written down as failed and is not tried again. With no sender, nothing is sent and that is written down.
+- Turning a notice back on does not send what was missed.
+
+### UI4. Settings, the weekly summary, and the do-not-contact list are wired
+
+`/house/property/settings` and `/house/property/summary`, each to its design. Settings carries the do-not-contact list (read, and add; there is no taking one off). The Templates screen gained "Confirm it as it stands" and the earlier versions. An email or letter that will go without asking says so on its card, with the time, and on the house's card in the list.
+
+### Not done, and said plainly
+
+- No real notice has been sent, no real mailbox has sent an automatic email, and no letter path has run against a real provider.
+- With both email switches on, a new house gets an enquiry and a viewing request at once.
+- The owner cannot see, from the owner's own house, what a client has switched on: only by opening that client's room.

@@ -374,3 +374,25 @@ It prints one line per check, `PASS` or `FAIL`, and ends with a count. It checks
 **It is safe against the live addresses.** It reads, and it makes one change: one throwaway pending sign-up (at `preflight.invalid`, which can receive nothing and is sent nothing), which it then revokes. It leaves that one revoked row in your sign-ups list. It never prints a token, the secret or a session.
 
 Invite the client only when every line says PASS.
+
+## Added 2 Dec 2026 (night): notices to the client, and sending without asking
+
+### New variables on a client's runner (all optional)
+
+| Variable | | What it is |
+|---|---|---|
+| `NOTIFY_RESEND_API_KEY` | **S** | A key for the mail service the site already sends sign-in links through, used ONLY to email the client a count and a link when something happens in their room. Make a separate key for this service, one that can send and do nothing else if the mail service offers that kind; do not reuse the site's. Unset: no notice is sent, and each one that would have gone is written down as `no_sender`. |
+| `NOTIFY_FROM_EMAIL` | | Who those emails come from, for example `The White House <house@your-domain>`. Needed with the key. |
+| `WH_HOUSE_URL` | | Where the client's room is on the site, for the link. Unset: `https://www.salekhventures.com/house/property`. Must be a plain https address or the service does not start. |
+
+The start-up log says which it is: `notices to the client: a sender is set up` or `notices to the client: none will be sent (...)`.
+
+**Not verified:** no notice has been sent to a real mailbox. The request the runner makes is tested against a faked mail service only. Send yourself one (load a list on a test tenant whose client address is yours) before relying on it.
+
+### Sending without asking
+
+Nothing to deploy and nothing to switch on: it is the client's own setting (Settings, in their room), it is off, and it cannot be turned on in dry run. In live mode it still cannot be turned on until the client's mailbox is connected and the client has saved or confirmed the wording, set a daily limit and said which houses. Letters also need the privacy wording, a post service and a title service (there is neither yet), both limits, and ten letters posted by hand. So today the letter switch cannot be turned on by anyone.
+
+The runner looks once a minute for anything due to go and for notices that are due. A standby does neither.
+
+The pre-flight now also checks that nothing is set to go without asking and that nothing is stopped.
