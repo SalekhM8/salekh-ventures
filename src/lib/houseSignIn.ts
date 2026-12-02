@@ -8,6 +8,27 @@ import { makeLinkToken, type Identity } from "./houseAuth";
 import { identityOf, type HouseAccounts } from "./houseAccounts";
 import { addressKey, identitiesFor, type Env } from "./houseMembers";
 
+/** Where the live site is. A sign-in link points here unless HOUSE_SITE_URL says otherwise. */
+export const DEFAULT_SITE = "https://www.salekhventures.com";
+
+/**
+ * The address a sign-in link is built on: HOUSE_SITE_URL, or the live site. It must be a plain https address with
+ * no path (or http on this machine, for running locally). Anything else is ignored and the live site is used: a
+ * mistake in the variable can never turn a sign-in link into a link to somewhere else's page.
+ */
+export function siteBase(env: Env): string {
+  const given = env.HOUSE_SITE_URL?.trim();
+  if (!given) return DEFAULT_SITE;
+  try {
+    const url = new URL(given);
+    const local = url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost");
+    const plain = (url.pathname === "/" || url.pathname === "") && !url.search && !url.hash && !url.username && !url.password;
+    return (url.protocol === "https:" || local) && plain ? url.origin : DEFAULT_SITE;
+  } catch {
+    return DEFAULT_SITE;
+  }
+}
+
 export interface LinkLimiter {
   /** true: this address may be sent a link now (and is marked as sent one). false: it had one within the window. */
   allow(address: string, now: number): boolean;

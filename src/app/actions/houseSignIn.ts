@@ -4,9 +4,7 @@ import { cookies } from "next/headers";
 import { after } from "next/server";
 import { checkSession, makeSession, SESSION_COOKIE, SESSION_DAYS, sessionForTenant } from "@/lib/houseAuth";
 import { createHouseAccounts } from "@/lib/houseAccounts";
-import { createLinkLimiter, planSignIn } from "@/lib/houseSignIn";
-
-const SITE = "https://www.salekhventures.com";
+import { createLinkLimiter, planSignIn, siteBase } from "@/lib/houseSignIn";
 
 // One link a minute per address, per server instance. Counted for every address typed, on the list or not.
 const limiter = createLinkLimiter();
@@ -21,7 +19,7 @@ const limiter = createLinkLimiter();
 export async function requestHouseLink(email: string, name?: string): Promise<{ ok: true }> {
   const apiKey = process.env.RESEND_API_KEY;
   const from = process.env.HOUSE_FROM_EMAIL || process.env.CONTACT_FROM_EMAIL || "Salekh Ventures <onboarding@resend.dev>";
-  const plan = await planSignIn({ email, name }, { env: process.env, now: Date.now(), limiter, site: SITE, accounts: createHouseAccounts(process.env, fetch) }).catch(() => null);
+  const plan = await planSignIn({ email, name }, { env: process.env, now: Date.now(), limiter, site: siteBase(process.env), accounts: createHouseAccounts(process.env, fetch) }).catch(() => null);
   if (!plan || !apiKey) return { ok: true };
   after(async () => {
     try {

@@ -5,7 +5,7 @@ import { createHmac } from "node:crypto";
 import { test } from "node:test";
 import { checkLinkToken, checkSession, makeLinkToken, makeSession, mayUseLiveHouse, sessionForTenant, type Identity } from "../houseAuth";
 import { identitiesFor, ownerTenant, parseMembers, runnerFor } from "../houseMembers";
-import { createLinkLimiter, planSignInLink } from "../houseSignIn";
+import { createLinkLimiter, DEFAULT_SITE, planSignInLink, siteBase } from "../houseSignIn";
 
 const SECRET = "fixture-session-secret-0123456789abcdef";
 const OTHER_SECRET = "fixture-other-secret-0123456789abcdef!!";
@@ -174,4 +174,19 @@ test("the live house: open on a local development server, otherwise only to a se
   assert.deepEqual(mayUseLiveHouse(clients, { env: ENV, now: T0 }), CLIENT);
   assert.equal(mayUseLiveHouse(undefined, { env: ENV, now: T0 }), null);
   assert.deepEqual(mayUseLiveHouse(undefined, { env: { ...ENV, NODE_ENV: "development" }, now: T0 }), { email: "", member: null, tenant: "fixture-owner", role: "owner" }, "local development: the owner's own tenant, as before");
+});
+
+test("the address a sign-in link is built on comes from configuration, with the live site as the default and for anything that is not a plain https address", () => {
+  assert.equal(DEFAULT_SITE, "https://www.salekhventures.com");
+  assert.equal(siteBase({}), DEFAULT_SITE);
+  assert.equal(siteBase({ HOUSE_SITE_URL: "https://house.example.test" }), "https://house.example.test");
+  assert.equal(siteBase({ HOUSE_SITE_URL: " https://house.example.test/ " }), "https://house.example.test");
+  assert.equal(siteBase({ HOUSE_SITE_URL: "http://127.0.0.1:3000" }), "http://127.0.0.1:3000", "on this machine, for a local run");
+  assert.equal(siteBase({ HOUSE_SITE_URL: "http://localhost:3000/" }), "http://localhost:3000");
+  for (const wrong of ["http://house.example.test", "https://house.example.test/sign-in", "https://house.example.test?x=1", "https://user:pw@house.example.test", "javascript:alert(1)", "house.example.test", "ftp://house.example.test", ""]) {
+    assert.equal(siteBase({ HOUSE_SITE_URL: wrong }), DEFAULT_SITE, wrong);
+  }
+  // The link really is built on it.
+  const plan = planSignInLink(OWNER.email, { env: ENV, now: T0, limiter: createLinkLimiter(), site: siteBase({ HOUSE_SITE_URL: "https://house.example.test" }) });
+  assert.ok(plan?.link.startsWith("https://house.example.test/api/house-auth/verify?t="));
 });
