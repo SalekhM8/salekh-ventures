@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:house": "tsc -p tsconfig.house-test.json && node --test .house-test/house-tests/"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",

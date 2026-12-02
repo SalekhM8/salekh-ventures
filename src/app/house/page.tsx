@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import { HouseLoader } from "@/components/house3d/HouseLoader";
 import { mayUseLiveHouse, SESSION_COOKIE } from "@/lib/houseAuth";
 
@@ -10,6 +11,8 @@ export const metadata = {
 };
 
 export default async function HousePage() {
-  const owner = mayUseLiveHouse((await cookies()).get(SESSION_COOKIE)?.value);
-  return <HouseLoader owner={owner} />;
+  const identity = mayUseLiveHouse((await cookies()).get(SESSION_COOKIE)?.value);
+  // A client has one room and never loads the house.
+  if (identity?.role === "client") redirect("/house/property");
+  return <HouseLoader owner={identity?.role === "owner"} />;
 }

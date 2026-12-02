@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "types": ["node"],
+    "rootDir": "src/lib",
+    "outDir": ".house-test"
+  },
+  "include": ["src/lib/houseAuth.ts", "src/lib/houseMembers.ts", "src/lib/houseSignIn.ts", "src/lib/houseProxy.ts", "src/lib/house-tests/*.test.ts"]
+}
