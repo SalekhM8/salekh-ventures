@@ -7,11 +7,12 @@
 
 import { cookies } from "next/headers";
 import { mayUseLiveHouse, SESSION_COOKIE } from "@/lib/houseAuth";
+import { createHouseAccounts } from "@/lib/houseAccounts";
 import { proxyHouse } from "@/lib/houseProxy";
 
 async function forward(request: Request, path: string[]) {
   const identity = mayUseLiveHouse((await cookies()).get(SESSION_COOKIE)?.value);
-  return proxyHouse({ request, path, identity, env: process.env, fetch });
+  return proxyHouse({ request, path, identity, env: process.env, fetch, accounts: createHouseAccounts(process.env, fetch) });
 }
 
 export async function GET(request: Request, { params }: { params: Promise<{ path: string[] }> }) {

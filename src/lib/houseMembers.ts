@@ -58,7 +58,7 @@ export function parseMembers(env: Env): Map<string, Identity[]> {
       && typeof entry.member === "string" && UUID.test(entry.member)
       && (entry.role === "owner" || entry.role === "client")
       // A client belongs to a client's tenant. Nobody but an owner is ever on the owner's own.
-      && !(entry.role === "client" && entry.tenant === home)
+      && !(entry.role === "client" && entry.tenant === home) && entry.tenant !== "pending"
       && !seen.has(`${email}|${entry.tenant}`);
     if (!ok) return out; // empty
     seen.add(`${email}|${entry.tenant}`);
@@ -82,7 +82,7 @@ const suffix = (tenant: string) => tenant.toUpperCase().replace(/[^A-Z0-9]/g, "_
  * set for it the answer is null, and a client's tenant whose address or token is the same as the owner's is refused.
  */
 export function runnerFor(tenant: string, env: Env): { url: string; token: string } | null {
-  if (!TENANT.test(tenant)) return null;
+  if (!TENANT.test(tenant) || tenant === "pending") return null;
   const clean = (url: string | undefined) => (url ? url.trim().replace(/\/+$/, "") : "");
   const owner = { url: clean(env.WH_RUNNER_URL), token: env.WH_API_TOKEN ?? "" };
   if (tenant === ownerTenant(env)) return owner.url && owner.token ? owner : null;

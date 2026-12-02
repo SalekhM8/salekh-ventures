@@ -130,7 +130,8 @@ test("from the environment: the profile and the mode are read strictly, and a cl
   // And with a clean environment it sets the client up.
   const done = await bootstrapFromEnv(env, (l) => lines.push(l));
   assert.equal(done.tenantId, env.WH_TENANT_ID);
-  assert.match(lines.at(-1), /property client/);
+  assert.match(lines.at(-2), /property client/);
+  assert.match(lines.at(-1), /^members of this tenant: owner [0-9a-f-]{36}, client [0-9a-f-]{36}$/);
   assert.deepEqual(await db.rows("select slug from businesses where tenant_id = $1", [env.WH_TENANT_ID]), [{ slug: "fixture-envclient-property" }]);
 });
 

@@ -4,7 +4,8 @@
    that is on the list, for that address's own identity, and to nobody else. An address that is not on the list
    gets nothing. The page is told the same thing either way. */
 
-import { makeLinkToken } from "./houseAuth";
+import { makeLinkToken, type Identity } from "./houseAuth";
+import { identityOf, type HouseAccounts } from "./houseAccounts";
 import { addressKey, identitiesFor, type Env } from "./houseMembers";
 
 export interface LinkLimiter {
@@ -44,4 +45,27 @@ export function planSignInLink(typed: unknown, input: { env: Env; now: number; l
   const token = makeLinkToken(identity, { env: input.env, now: input.now });
   if (!token) return null;
   return { to: identity.email, link: `${input.site.replace(/\/+$/, "")}/api/house-auth/verify?t=${encodeURIComponent(token)}` };
+}
+
+/**
+ * The same, with self-serve sign-up. An address on the server's own list gets its link as before. Any other address
+ * is put to the owner's house: approved, it gets a link for the one tenant it was attached to; new or still waiting,
+ * it becomes (or stays) a PENDING account and gets a link that opens the holding page and nothing else, within the
+ * caps the owner's house keeps; revoked, or past a cap, or with the owner's house out of reach, it gets nothing.
+ * The typed name goes to the owner as a label. It is never part of who someone is.
+ */
+export async function planSignIn(typed: { email: unknown; name?: unknown }, input: { env: Env; now: number; limiter: LinkLimiter; site: string; accounts: HouseAccounts | null }): Promise<{ to: string; link: string; role: Identity["role"] } | null> {
+  const address = addressKey(typed.email);
+  if (!address) return null;
+  if (!input.limiter.allow(address, input.now)) return null;
+  let identity: Identity | null = identitiesFor(address, input.env)[0] ?? null;
+  if (!identity && input.accounts) {
+    const name = typeof typed.name === "string" && typed.name.trim() ? typed.name.trim().slice(0, 120) : null;
+    const state = await input.accounts.signup(address, name);
+    identity = state.send ? identityOf(address, state) : null;
+  }
+  if (!identity) return null;
+  const token = makeLinkToken(identity, { env: input.env, now: input.now });
+  if (!token) return null;
+  return { to: identity.email, role: identity.role, link: `${input.site.replace(/\/+$/, "")}/api/house-auth/verify?t=${encodeURIComponent(token)}` };
 }

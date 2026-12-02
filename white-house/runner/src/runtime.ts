@@ -15,6 +15,7 @@ import { DEPARTMENT as PROPERTY_DEPARTMENT, type PropertyMode } from "./property
 import { createPostConnector } from "./property/letters.js";
 import { createAgentMailConnector } from "./property/messages.js";
 import { createProperty, type Property } from "./property/room.js";
+import { createAccounts, type Accounts } from "./accounts.js";
 import { engageKillSwitch, readCurrent, readRung, resumeKillSwitch } from "./control/config.js";
 import { createInstructions, type InstructionView, type OutreachFloor } from "./chief/instructions.js";
 import type { Connector } from "./control/connectors/connector.js";
@@ -141,6 +142,8 @@ export interface Runtime {
   runScheduled(roomId: string): Promise<{ status: number; reason?: string; runId?: string }>;
   /** The Property room (a client's houses). Every call answers 404 on a tenant that has none. */
   property: Property;
+  /** Self-serve sign-up, in the owner's house only. Every call answers 404 on a client's tenant. */
+  accounts: Accounts;
   house(): Promise<House>;
   getOutput(id: string): Promise<Answer<{ output: { id: string; roomId: string; runId: string | null; at: string; title: string; body: string } }>>;
   scoreOutput(id: string, body: unknown): Promise<Answer<{ ok: true }>>;
@@ -955,6 +958,7 @@ export function createRuntime(options: RuntimeOptions): Runtime {
     db: gatewayDb, uiDb, agentDb, gateway, tenantId, clock, mode: propertyMode, mailbox: propertyMailbox, post: propertyPost,
     actor: () => gatewayDb.tx(tenantId, async (tx) => getMember(tx, await ownerId(tx))), changed,
   });
+  const accounts = createAccounts({ db: gatewayDb, tenantId, clock, ownerId: () => gatewayDb.tx(tenantId, ownerId), changed });
   const memberOf: Runtime["memberOf"] = async (memberId) => {
     const member = await gatewayDb.tx(tenantId, (tx) => getMember(tx, memberId));
     return member && member.active ? member : null;
@@ -1359,5 +1363,5 @@ export function createRuntime(options: RuntimeOptions): Runtime {
     while (inFlight.size > 0) await Promise.all([...inFlight.values()]);
   }
 
-  return { memberOf, actingAs, runScheduled, property, gateway, house, getOutput, scoreOutput, answerApproval, setKillSwitch, startRun: startRunFor, acknowledge, idle, listApprovals, decideBatch, collectReplies: collect, listSent, listReplies: listRepliesOf, recordCallOutcome, putBack: putBackOf, listCalls: listCallsOf, listFollowups: listFollowupsOf, editFollowup, decideFollowup, requestFollowup, setFollowupRung, listPlans: listPlansOf, requestPlan, ask: instructions.ask, listInstructions, decideInstruction: instructions.decide, closeInterrupted, scoreDue: scoreDueNow, clearStop: (day) => clearStop(gatewayDb, tenantId, day, clock()), redraftCards, sendDue: kickSender, checkMail, requeueUnsent: (since) => requeueUnsent(gatewayDb, tenantId, since, clock()), clearOldNotes: () => clearOldNotes(gatewayDb, tenantId, options.keepNotesMonths ?? DEFAULT_KEEP_NOTES_MONTHS, clock()), purgeOldProspects: () => purgeProspects(gatewayDb, { tenantId }, clock()) };
+  return { memberOf, actingAs, runScheduled, property, accounts, gateway, house, getOutput, scoreOutput, answerApproval, setKillSwitch, startRun: startRunFor, acknowledge, idle, listApprovals, decideBatch, collectReplies: collect, listSent, listReplies: listRepliesOf, recordCallOutcome, putBack: putBackOf, listCalls: listCallsOf, listFollowups: listFollowupsOf, editFollowup, decideFollowup, requestFollowup, setFollowupRung, listPlans: listPlansOf, requestPlan, ask: instructions.ask, listInstructions, decideInstruction: instructions.decide, closeInterrupted, scoreDue: scoreDueNow, clearStop: (day) => clearStop(gatewayDb, tenantId, day, clock()), redraftCards, sendDue: kickSender, checkMail, requeueUnsent: (since) => requeueUnsent(gatewayDb, tenantId, since, clock()), clearOldNotes: () => clearOldNotes(gatewayDb, tenantId, options.keepNotesMonths ?? DEFAULT_KEEP_NOTES_MONTHS, clock()), purgeOldProspects: () => purgeProspects(gatewayDb, { tenantId }, clock()) };
 }

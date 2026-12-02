@@ -19,8 +19,13 @@ export const SESSION_COOKIE = "wh_session";
 export const SESSION_DAYS = 30;
 export const LINK_MINUTES = 15;
 
-/** "owner": Salekh. "client": the one client of a client's tenant, who sees their Property room and nothing else. */
-export type HouseRole = "owner" | "client";
+/**
+ * "owner": Salekh. "client": the one client of a client's tenant, who sees their Property room and nothing else.
+ * "pending": someone who signed up and has not been approved. They belong to no tenant and reach no runner.
+ */
+export type HouseRole = "owner" | "client" | "pending";
+/** The tenant a pending account carries: a word that is no tenant's slug and has no runner. */
+export const PENDING_TENANT = "pending";
 
 export interface Identity {
   /** The address the link was sent to, lower case. */
@@ -50,8 +55,10 @@ export function isIdentity(value: unknown): value is Identity {
   return typeof v === "object" && v !== null
     && typeof v.email === "string" && v.email.length >= 3 && v.email.length <= 254 && v.email === v.email.toLowerCase() && v.email.includes("@")
     && typeof v.tenant === "string" && TENANT.test(v.tenant)
-    && (v.role === "owner" || v.role === "client")
-    && ((typeof v.member === "string" && UUID.test(v.member)) || (v.member === null && v.role === "owner"));
+    && (v.role === "owner" || v.role === "client" || v.role === "pending")
+    // A pending account names no tenant and no member. Nobody else may carry the pending tenant.
+    && (v.role === "pending") === (v.tenant === PENDING_TENANT)
+    && ((typeof v.member === "string" && UUID.test(v.member) && v.role !== "pending") || (v.member === null && v.role !== "client"));
 }
 
 // The kind is part of what is signed, so a link can never be used as a session.

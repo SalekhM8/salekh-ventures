@@ -14,5 +14,7 @@ export default async function HousePage() {
   const identity = mayUseLiveHouse((await cookies()).get(SESSION_COOKIE)?.value);
   // A client has one room and never loads the house.
   if (identity?.role === "client") redirect("/house/property");
+  // Someone who signed up and has not been approved sees the holding page and nothing else.
+  if (identity?.role === "pending") redirect("/house/pending");
   return <HouseLoader owner={identity?.role === "owner"} />;
 }

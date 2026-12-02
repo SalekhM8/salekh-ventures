@@ -239,6 +239,8 @@ export interface BootstrapResult {
   rungChanged: number;
   /** Rooms the settings patch was applied to on this start. 0 when there was none, or it had been applied before. */
   patchApplied: number;
+  /** A client's tenant only: the two member ids the site needs to be told (they are ids, not secrets). */
+  members?: { owner: string | null; client: string | null };
 }
 
 /**
@@ -345,7 +347,11 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
       ownerName: options.ownerName, ownerEmail: options.ownerEmail, ...(carried ? { carried } : {}),
       ...(options.profile ? { profile: options.profile } : {}), clientName: options.clientName, clientEmail: options.clientEmail,
     });
-    if (forClient) return { migrationsApplied, roles, tenantId: seeded.tenantId, firstBoot, carriedApplied: false, settingsUpdated: 0, rungChanged: 0, patchApplied: 0 };
+    if (forClient) {
+      const who = (await client.query("select member_id, role from members where tenant_id = $1 and status = 'active' order by created_at", [seeded.tenantId])).rows;
+      const idOf = (role: string) => (who.find((m) => m.role === role)?.member_id as string | undefined) ?? null;
+      return { migrationsApplied, roles, tenantId: seeded.tenantId, firstBoot, carriedApplied: false, settingsUpdated: 0, rungChanged: 0, patchApplied: 0, members: { owner: idOf("owner"), client: idOf("approver") } };
+    }
     const settingsUpdated = await bringOutreachSettingsUpToDate(client, seeded.tenantId, options.enabledTypes ?? null);
     const patchApplied = options.settingsPatch ? await applySettingsPatch(client, seeded.tenantId, options.settingsPatch) : 0;
     const rungChanged = options.enquiryRung === undefined || options.enquiryRung === null ? 0 : await setEnquiryRung(client, seeded.tenantId, options.enquiryRung);
@@ -416,6 +422,8 @@ export async function bootstrapFromEnv(env: Env, log: (line: string) => void = c
     });
     if (profile === "property-client") {
       log(`bootstrap: ${result.migrationsApplied.length} migrations applied, ${result.roles.length} logins set, tenant ready (property client: one Property room, the client approves)`);
+      // Ids, not secrets: the site is told these two (the owner's in HOUSE_MEMBERS, the client's when their account is approved).
+      log(`members of this tenant: owner ${result.members?.owner ?? "none"}, client ${result.members?.client ?? "none"}`);
       return result;
     }
     log(`bootstrap: ${result.migrationsApplied.length} migrations applied, ${result.roles.length} logins set, tenant ready` +

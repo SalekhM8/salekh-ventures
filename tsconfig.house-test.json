@@ -11,5 +11,5 @@
     "rootDir": "src/lib",
     "outDir": ".house-test"
   },
-  "include": ["src/lib/houseAuth.ts", "src/lib/houseMembers.ts", "src/lib/houseSignIn.ts", "src/lib/houseProxy.ts", "src/lib/house-tests/*.test.ts"]
+  "include": ["src/lib/houseAuth.ts", "src/lib/houseMembers.ts", "src/lib/houseSignIn.ts", "src/lib/houseProxy.ts", "src/lib/houseAccounts.ts", "src/lib/house-tests/*.test.ts"]
 }

@@ -149,6 +149,23 @@ export function createRunnerServer(options: ServerOptions = {}): Server {
         const r = await rt.answerApproval(b as string, body);
         return r.status === 200 ? send(res, 200, r.result) : fail(r);
       }
+      // Self-serve sign-up (the owner's house only). Personal data on purpose: never cached, never logged.
+      case "GET accounts": {
+        const r = await rt.accounts.list();
+        return r.status === 200 ? send(res, 200, { accounts: r.accounts }) : fail(r);
+      }
+      case "POST accounts/:id": {
+        const r = b === "signup" ? await rt.accounts.signup(body) : b === "lookup" ? await rt.accounts.lookup(body) : b === "verified" ? await rt.accounts.verified(body) : { status: 404 as const };
+        return r.status === 200 ? send(res, 200, "result" in r ? r.result : { ok: true }) : fail(r);
+      }
+      case "POST accounts/:id/approve": {
+        const r = await rt.accounts.approve(b as string, body);
+        return r.status === 200 ? send(res, 200, { account: r.account }) : fail(r);
+      }
+      case "POST accounts/:id/revoke": {
+        const r = await rt.accounts.revoke(b as string);
+        return r.status === 200 ? send(res, 200, { account: r.account }) : fail(r);
+      }
       case "POST kill-switch": {
         const r = await rt.setKillSwitch(body);
         return r.status === 200 ? send(res, 200, { killSwitch: r.killSwitch }) : fail(r);

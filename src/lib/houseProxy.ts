@@ -17,7 +17,8 @@
    Nothing of Next is used here, so it can be tested alone, with a faked fetch. */
 
 import type { Identity } from "./houseAuth";
-import { ownerTenant, runnerFor, type Env } from "./houseMembers";
+import type { HouseAccounts } from "./houseAccounts";
+import { identitiesFor, ownerTenant, runnerFor, type Env } from "./houseMembers";
 
 type Method = "GET" | "POST";
 type Rule = [Method | "ANY", RegExp];
@@ -41,6 +42,9 @@ const OWNER_HOUSE: Rule[] = [
   rule("ANY", "v1/ask"),
   rule("ANY", "v1/instructions"),
   rule("ANY", "v1/instructions/[\\w-]+"),
+  // Who has asked to sign in, and the owner's yes or no to each. (Signing up and looking up are the site's own calls, not the browser's.)
+  rule("GET", "v1/accounts"),
+  rule("POST", `v1/accounts/${ID}/(approve|revoke)`),
 ];
 
 /** What both the client and the owner may do in a client's Property room. */
@@ -87,6 +91,8 @@ const MAX_IMPORT_BODY = 1024 * 1024;
 const VERSION = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$/;
 
 function rulesFor(identity: Identity, env: Env): Rule[] {
+  // Signed up and not approved: nothing at all. No path is theirs, so no runner is ever asked anything for them.
+  if (identity.role === "pending") return [];
   if (identity.role === "client") return identity.tenant === ownerTenant(env) ? [] : [...PROPERTY_SHARED, ...CLIENT_ONLY];
   return identity.tenant === ownerTenant(env) ? OWNER_HOUSE : [...PROPERTY_SHARED, ...OWNER_ON_CLIENT];
 }
@@ -107,6 +113,8 @@ export interface ProxyInput {
   identity: Identity | null;
   env: Env;
   fetch: typeof fetch;
+  /** The owner's house's record of who was approved. Needed for any client who is not on the server's own list. */
+  accounts?: HouseAccounts | null;
 }
 
 export async function proxyHouse(input: ProxyInput): Promise<Response> {
@@ -133,6 +141,14 @@ export async function proxyHouse(input: ProxyInput): Promise<Response> {
   // Checked against the closed list for this person's role. The patterns admit no "..", no "%", no "?" and no stray slash.
   if (!allowedFor(identity, env, method, joined)) return NOT_FOUND();
 
+  // A client who signed up (and is not on the server's own list) is checked against their account as it stands NOW:
+  // approved, for this very tenant, as this very member. Revoked or re-attached elsewhere, the session is worth nothing.
+  if (identity.role === "client" && !identitiesFor(identity.email, env).some((i) => i.tenant === identity.tenant && i.member === identity.member && i.role === "client")) {
+    const state = input.accounts ? await input.accounts.lookup(identity.email) : { status: "unavailable" as const };
+    if (state.status === "unavailable") return json(503, { reason: "accounts_unavailable" });
+    if (state.status !== "approved" || state.tenant !== identity.tenant || state.member !== identity.member) return json(401, { reason: "not_signed_in" });
+  }
+
   // The runner: this session's tenant's own, or none.
   const runner = runnerFor(identity.tenant, env);
   if (!runner) return json(503, { reason: "runner_not_connected" });
@@ -154,6 +170,13 @@ export async function proxyHouse(input: ProxyInput): Promise<Response> {
     if (declared > limit) return json(413, { reason: "body_too_large" });
     body = await request.arrayBuffer();
     if (body.byteLength > limit) return json(413, { reason: "body_too_large" });
+  }
+
+  // Approving an account attaches a person to a tenant. It must be a client's tenant that has a runner of its own.
+  if (/^v1\/accounts\/[0-9a-f-]{36}\/approve$/.test(joined)) {
+    let tenant: unknown;
+    try { tenant = (JSON.parse(new TextDecoder().decode(body)) as { tenant?: unknown }).tenant; } catch { tenant = null; }
+    if (typeof tenant !== "string" || tenant === ownerTenant(env) || !runnerFor(tenant, env)) return json(422, { reason: "no_runner_for_that_tenant" });
   }
 
   try {

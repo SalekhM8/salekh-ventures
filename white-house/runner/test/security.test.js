@@ -13,7 +13,7 @@ const ALL_TABLES = [
   "queue_items", "notifications", "devices", "public_feed", "outputs",
   "prospects", "prospect_events", "suppressions", "fetched_pages", "prospect_competitors", "search_coverage", "enquiries",
   "call_outcomes", "followups", "owner_put_backs", "plans", "instructions", "instruction_updates",
-  "properties", "property_decisions", "property_messages", "property_letters", "property_templates",
+  "properties", "property_decisions", "property_messages", "property_letters", "property_templates", "house_accounts", "house_signups",
 ];
 
 /** Two tenants, each with rows in every table. */
@@ -84,6 +84,8 @@ async function fill(w) {
   await h.admin.query(`insert into property_decisions (tenant_id, business_id, property_id, decision, reason, member_id) values ($1, $2, $3, 'pass', 'fixture reason', $4)`, [...t, house, w.ownerId]);
   await h.admin.query(`insert into property_messages (tenant_id, business_id, property_id, kind, subject, body, created_by) values ($1, $2, $3, 'enquire', 'fixture subject', 'fixture body', $4)`, [...t, house, w.ownerId]);
   await h.admin.query(`insert into property_letters (tenant_id, business_id, property_id, body, created_by) values ($1, $2, $3, 'fixture letter', $4)`, [...t, house, w.ownerId]);
+  await h.admin.query(`insert into house_accounts (tenant_id, email) values ($1, $2)`, [w.tenantId, `fixture-${w.tenantId.slice(0, 8)}@example.test`]);
+  await h.admin.query(`insert into house_signups (tenant_id, email_hash, created_account, link_allowed) values ($1, repeat('a', 64), true, true)`, [w.tenantId]);
   await h.admin.query(`insert into property_templates (tenant_id, business_id, kind, version, body, change, changed_by) values ($1, $2, 'letter', 1, 'fixture template', 'saved', $3)`, [...t, w.ownerId]);
 }
 
@@ -321,7 +323,7 @@ test("the migration runner applies each file once and notices an edited file", a
   const { migrate } = await import("../dist/migrate.js");
   assert.deepEqual(await migrate({ connectionString: adminUrl() }), []);
   const applied = await rows(h, "select name from schema_migrations order by name");
-  assert.equal(applied.length, 24);
+  assert.equal(applied.length, 25);
   assert.match(applied[0].name, /^0001_/);
   await h.admin.query("update schema_migrations set checksum = 'edited' where name = $1", [applied[7].name]);
   try {

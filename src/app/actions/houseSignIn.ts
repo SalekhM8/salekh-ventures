@@ -3,7 +3,8 @@
 import { cookies } from "next/headers";
 import { after } from "next/server";
 import { checkSession, makeSession, SESSION_COOKIE, SESSION_DAYS, sessionForTenant } from "@/lib/houseAuth";
-import { createLinkLimiter, planSignInLink } from "@/lib/houseSignIn";
+import { createHouseAccounts } from "@/lib/houseAccounts";
+import { createLinkLimiter, planSignIn } from "@/lib/houseSignIn";
 
 const SITE = "https://www.salekhventures.com";
 
@@ -11,14 +12,16 @@ const SITE = "https://www.salekhventures.com";
 const limiter = createLinkLimiter();
 
 /**
- * Emails a sign-in link to the address typed, IF it is on the server's own list (HOUSE_MEMBERS), and to nobody else.
- * Always answers the same way, whatever happened: on the list or not, sent or not, set up or not. The email itself
- * is sent after the answer has gone, so how long the answer takes says nothing either.
+ * Emails a sign-in link to the address typed. Someone the house knows gets a link into what is theirs. Someone new
+ * becomes a pending account (within the caps the owner's house keeps) and gets a link that opens a holding page and
+ * nothing else, until the owner approves them. The name is a label for the owner: it is never who someone is.
+ * Always answers the same way, whatever happened: known or not, sent or not, set up or not. The email itself is
+ * sent after the answer has gone.
  */
-export async function requestHouseLink(email: string): Promise<{ ok: true }> {
+export async function requestHouseLink(email: string, name?: string): Promise<{ ok: true }> {
   const apiKey = process.env.RESEND_API_KEY;
   const from = process.env.HOUSE_FROM_EMAIL || process.env.CONTACT_FROM_EMAIL || "Salekh Ventures <onboarding@resend.dev>";
-  const plan = planSignInLink(email, { env: process.env, now: Date.now(), limiter, site: SITE });
+  const plan = await planSignIn({ email, name }, { env: process.env, now: Date.now(), limiter, site: SITE, accounts: createHouseAccounts(process.env, fetch) }).catch(() => null);
   if (!plan || !apiKey) return { ok: true };
   after(async () => {
     try {
