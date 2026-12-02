@@ -141,5 +141,89 @@ export const followupAction: ActionType<FollowupPayload> = {
   privatePayload: true,
 };
 
+// ---------------------------------------------------------------------------
+// The Property room, for a client who buys houses. Three actions, and every one
+// of them is "financial or contractual" in the sense of BRIEF.md section 6: an
+// email from the client's own mailbox to an estate agent (which may carry an
+// offer), a letter posted in the client's name, and a title bought with money.
+// Hard ceiling for all three: rung 2. Each one needs the client's yes, for good.
+// ---------------------------------------------------------------------------
+
+export const agentEmailPayload = z.strictObject({
+  /** The row in `property_messages` this is. The connector sends only what that row says. */
+  message_id: uuidText,
+  property_id: uuidText,
+  kind: z.enum(["enquire", "viewing", "offer"]),
+  /** Given by a person: typed, or supplied in the list file. Never guessed, never looked up. */
+  to: z.string().email().max(254),
+  subject: z.string().min(1).max(200),
+  body: z.string().min(1).max(4000),
+  /** Whole pounds, typed by the client. An offer has one; nothing else may. */
+  offer_amount: z.number().int().positive().max(100_000_000).nullable(),
+}).refine((p) => (p.kind === "offer") === (p.offer_amount !== null), { message: "an offer carries its figure, and only an offer does" });
+
+export type AgentEmailPayload = z.infer<typeof agentEmailPayload>;
+
+/** Send one email to an estate agent from the CLIENT's own mailbox. Ceiling: rung 2. Cannot be undone. */
+export const agentEmailAction: ActionType<AgentEmailPayload> = {
+  name: "property.send_agent_email",
+  payload: agentEmailPayload,
+  maxRung: 2,
+  cap: { key: "agent_emails_per_day", window: "day", units: () => 1 },
+  undoable: false,
+  connector: "property-mail",
+  privatePayload: true,
+};
+
+export const letterPayload = z.strictObject({
+  /** The row in `property_letters` this is. */
+  letter_id: uuidText,
+  property_id: uuidText,
+  /** From the title register, typed in by a person. Post only: this shape has no email or telephone field. */
+  owner_name: z.string().min(1).max(120),
+  owner_address: z.string().min(5).max(600),
+  body: z.string().min(1).max(4000),
+  /** The hash of the PDF that was shown. What is posted is that file. */
+  pdf_sha256: z.string().regex(/^[0-9a-f]{64}$/),
+});
+
+export type LetterPayload = z.infer<typeof letterPayload>;
+
+/** Post one letter to the owner of a house that is not on the market. Ceiling: rung 2. Cannot be undone. */
+export const postLetterAction: ActionType<LetterPayload> = {
+  name: "property.post_letter",
+  payload: letterPayload,
+  maxRung: 2,
+  cap: { key: "letters_per_day", window: "day", units: () => 1 },
+  undoable: false,
+  connector: "property-post",
+  privatePayload: true,
+};
+
+export const titlePayload = z.strictObject({
+  property_id: uuidText,
+  address: z.string().min(3).max(200),
+  postcode: z.string().min(5).max(8),
+  title_number: z.string().min(1).max(30).nullable(),
+  /** What the purchase costs, in pence, as the provider states it. The cap is in pence a day. */
+  fee_pence: z.number().int().positive().max(100_000),
+});
+
+export type TitlePayload = z.infer<typeof titlePayload>;
+
+/** Buy the title register for one house. Spends money. Ceiling: rung 2. Cannot be undone. */
+export const buyTitleAction: ActionType<TitlePayload> = {
+  name: "property.buy_title",
+  payload: titlePayload,
+  maxRung: 2,
+  cap: { key: "title_pence_per_day", window: "day", units: (payload) => payload.fee_pence },
+  undoable: false,
+  connector: "property-title",
+  privatePayload: true,
+};
+
+/** The Property room's actions. The runtime adds them to its list and holds their connectors. */
+export const propertyActions: readonly ActionType[] = [agentEmailAction, postLetterAction, buyTitleAction];
+
 /** The list the runner uses. */
 export const actionTypes: ActionTypeRegistry = createActionTypeRegistry([dummyAction, enquiryAction, followupAction]);
