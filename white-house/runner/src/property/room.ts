@@ -8,7 +8,9 @@ import {
   type Answer, type PropertyDeps, type Row,
 } from "./common.js";
 import { parseList, storeList, type ImportCounts } from "./import.js";
+import { createAuto } from "./auto.js";
 import { createLetters, LETTER_ACTION, privacyWording, setAsideLetters, type LetterView } from "./letters.js";
+import { createNotices } from "./notices.js";
 import { AGENT_EMAIL_ACTION, createMessages, setAsideMessages, type MessageView } from "./messages.js";
 import { createTemplates } from "./template-store.js";
 import { LETTER_WORDING_KEY, MAX_PRIVACY_CHARS } from "./templates.js";
@@ -67,6 +69,8 @@ export function createProperty(deps: PropertyDeps) {
   const messages = createMessages(deps);
   const letters = createLetters(deps);
   const templates = createTemplates(deps);
+  const auto = createAuto(deps);
+  const notices = createNotices(deps);
   const floor = () => tx(propertyFloor);
 
   /** The floor and who is asking, or the answer to give when either is missing. */
@@ -95,7 +99,9 @@ export function createProperty(deps: PropertyDeps) {
     if (note !== undefined && note !== null && (typeof note !== "string" || !note.trim() || note.length > MAX_RATINGS_NOTE || /[\r\n]/.test(note.trim()))) {
       return { status: 422, reason: `ratings_note must be text with no line breaks, at most ${MAX_RATINGS_NOTE} characters` };
     }
-    const imported = await tx((t) => storeList(t, { tenantId, businessId: e.floor.businessId, version: parsed.version, houses: parsed.houses, now: deps.clock() }));
+    const added: string[] = [];
+    const importedAt = deps.clock();
+    const imported = await tx((t) => storeList(t, { tenantId, businessId: e.floor.businessId, version: parsed.version, houses: parsed.houses, now: importedAt, added }));
     if (note !== undefined) {
       const current = await tx((t) => readCurrent(t, { businessId: e.floor.businessId, kind: "setting", key: RATINGS_NOTE_KEY }));
       const next = typeof note === "string" ? note.trim() : null;
@@ -104,6 +110,14 @@ export function createProperty(deps: PropertyDeps) {
       }
     }
     deps.changed();
+    // What the client's own settings say to do with houses that are new: draft for them (to go after the wait),
+    // and tell the client how many arrived. Neither can undo the import: a failure here is logged and that is all.
+    try {
+      await auto.consider(e.floor.businessId, added);
+      await notices.newHouses(e.floor.businessId, added.length, `import:${randomUUID()}`);
+    } catch (err) {
+      console.error(`after the import: ${err instanceof Error ? err.name : "error"} (the list itself was stored)`);
+    }
     return { status: 200, imported };
   }
 
@@ -221,12 +235,14 @@ export function createProperty(deps: PropertyDeps) {
       const row = (await t.query("select market from properties where property_id = $1 and business_id = $2 for update", [id, e.floor.businessId])).rows[0];
       if (!row) return { status: 404 };
       if (row.market !== "on") return { status: 409, reason: "not_on_the_market" };
-      await t.query("update properties set agent_name = $2, agent_email = $3, agent_source = $4, updated_at = $5 where property_id = $1",
-        [id, recipient.to?.name ?? null, recipient.to?.email ?? null, recipient.to ? "typed" : null, now]);
+      await t.query("update properties set agent_name = $2, agent_email = $3, agent_source = $4, agent_typed_by = $6, updated_at = $5 where property_id = $1",
+        [id, recipient.to?.name ?? null, recipient.to?.email ?? null, recipient.to ? "typed" : null, now, recipient.to ? e.actor.memberId : null]);
       await roomEvent(t, { tenantId, businessId: e.floor.businessId, now, reasonCode: "agent_typed", summary: "An estate agent's details were typed in for a house" });
       return { status: 200, ok: true };
     });
     if (done.status !== 200) return done;
+    // The client has just said who the agent is: if their settings say such a house is written to without asking, it is drafted now.
+    if (recipient.to && mayApprove(e.actor)) await auto.consider(e.floor.businessId, [id]);
     const after = await house(id);
     return after.status === 200 ? { status: 200, house: after.house } : after;
   }
@@ -310,11 +326,28 @@ export function createProperty(deps: PropertyDeps) {
         [outputId, tenantId, businessId, DEPARTMENT, started.runId, weeklyTitle(now, data.timezone), renderWeekly(data), now]));
       await tx((t) => emitEvent(t, { tenantId, businessId, department: DEPARTMENT, runId: started.runId, type: "output", summary: "The weekly summary was written", payload: { outputId }, now }));
       ok = true;
+      // The Friday summary, when the schedule wrote it: the client is told it is ready (a link, nothing from inside it).
+      if (trigger === "schedule") await notices.weekly(businessId, outputId).catch(() => null);
     } finally {
       await finishRun(db, { tenantId, runId: started.runId, status: ok ? "done" : "failed", tokensIn: 0, tokensOut: 0, tokensCached: 0, costGbp: 0, ...(ok ? {} : { error: "weekly_summary_not_written" }) }, { now: deps.clock() });
       deps.changed();
     }
     return { status: 202, runId: started.runId };
+  }
+
+  /** On the minute: release what is due to go without asking, and send the client whatever notices are due. */
+  async function tick(): Promise<{ released: number; stopped: number } | null> {
+    const f = await floor();
+    if (!f) return null;
+    const done = await auto.tick(f.businessId);
+    await notices.tick(f.businessId);
+    return done;
+  }
+
+  /** The client's settings: read by the client and the owner, changed by the client alone. */
+  async function settings(): Promise<Awaited<ReturnType<typeof auto.view>> | { status: 403; reason: string }> {
+    const e = await enter();
+    return e.ok ? auto.view() : e.answer;
   }
 
   /** An answer to one of the room's approvals given through the general approvals route. null: not one of the room's. */
@@ -331,7 +364,8 @@ export function createProperty(deps: PropertyDeps) {
   };
 
   return {
-    floor, importList, houses, house, decide, decisions, setAgent, suppress, setWording, summaries, writeWeekly, decideByApproval,
+    floor, importList, houses, house, decide, decisions, setAgent, suppress, setWording, summaries, writeWeekly, decideByApproval, tick, settings,
+    saveSettings: guarded(auto.save), confirmTemplate: guarded(templates.confirm),
     createMessage: guarded(messages.create), editMessage: guarded(messages.edit), decideMessage: guarded(messages.decide),
     listTemplates: guarded(templates.list), getTemplate: guarded(templates.get), saveTemplate: guarded(templates.save), resetTemplate: guarded(templates.reset), previewTemplate: guarded(templates.preview),
     createLetter: guarded(letters.create), editLetter: guarded(letters.edit), decideLetter: guarded(letters.decide), letterPdf: guarded(letters.pdf),

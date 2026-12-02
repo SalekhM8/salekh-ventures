@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { agentEmailAction } from "../control/action-types.js";
+import { agentEmailAction, autoAgentEmailAction } from "../control/action-types.js";
 import { decideApproval } from "../control/approvals.js";
 import { readRung } from "../control/config.js";
 import type { Connector, ConnectorCall, ConnectorResult, ReadBackResult } from "../control/connectors/connector.js";
@@ -33,6 +33,8 @@ import { buildEmail, MESSAGE_KINDS, SUBJECT_TO_CONTRACT, withOfferFigure, type M
  */
 
 export const AGENT_EMAIL_ACTION = agentEmailAction.name;
+/** The same email on the client's standing instruction: an enquiry or a viewing request, never an offer. */
+export const AUTO_AGENT_EMAIL_ACTION = autoAgentEmailAction.name;
 const MAX_SUBJECT = 120;
 const MAX_BODY = 4000;
 const MAX_OFFER = 100_000_000;
@@ -119,7 +121,17 @@ export interface MessageView {
   reason: string | null;
   /** Words to show beside it, when there are any (dry run). */
   note: string | null;
+  /** True when the client's setting drafted it, not a person. */
+  auto: boolean;
+  /** When it will go without asking, unless it is stopped first. null: it will not. */
+  sendsAt: string | null;
 }
+
+/** What an automatic send carries: no offer figure, because it is never an offer. */
+export const autoPayloadOf = (row: Row): { message_id: string; property_id: string; kind: string; to: string; subject: string; body: string } | null =>
+  row.to_address && row.kind !== "offer"
+    ? { message_id: row.property_message_id, property_id: row.property_id, kind: row.kind, to: row.to_address, subject: row.subject, body: row.body }
+    : null;
 
 export const payloadOf = (row: Row): { message_id: string; property_id: string; kind: string; to: string; subject: string; body: string; offer_amount: number | null } | null =>
   row.to_address && (row.kind !== "offer" || row.offer_amount !== null)
@@ -140,17 +152,18 @@ export function viewMessage(row: Row): MessageView {
     sentAt: row.sent_at ? (row.sent_at as Date).toISOString() : null, from: row.from_address ?? null,
     reason: row.status === "sent" ? null : (row.not_sent_reason ?? row.failure ?? null),
     note: row.status === "approved_not_sent" ? DRY_RUN_NOTE : null,
+    auto: row.auto === true, sendsAt: row.status === "scheduled" && row.auto_send_at ? (row.auto_send_at as Date).toISOString() : null,
   };
 }
 
 /** The house's asking price: the one figure an enquiry or a viewing request may state. */
-async function askingPrice(tx: Tx, propertyId: string): Promise<number | null> {
+export async function askingPrice(tx: Tx, propertyId: string): Promise<number | null> {
   const p = (await tx.query("select price, market from properties where property_id = $1", [propertyId])).rows[0];
   return p && p.market === "on" ? Number(p.price) : null;
 }
 
 /** Why this house's agent may not be written to now, or null. */
-async function blockedReason(tx: Tx, propertyId: string, to: string | null): Promise<string | null> {
+export async function blockedReason(tx: Tx, propertyId: string, to: string | null): Promise<string | null> {
   const p = (await tx.query("select business_id, market from properties where property_id = $1", [propertyId])).rows[0];
   if (!p) return "not_found";
   if (p.market !== "on") return "not_on_the_market";
@@ -173,10 +186,10 @@ const voidFor = (tx: Tx, tenantId: string, approvalId: string | null, reason: st
 
 /** Set aside every open email for a house (the client passed on it). Inside the caller's transaction. */
 export async function setAsideMessages(tx: Tx, tenantId: string, propertyId: string, reason: string, now: Date): Promise<number> {
-  const open = (await tx.query("select property_message_id, approval_id from property_messages where property_id = $1 and status in ('draft', 'waiting', 'approved') for update", [propertyId])).rows;
+  const open = (await tx.query("select property_message_id, approval_id from property_messages where property_id = $1 and status in ('draft', 'scheduled', 'waiting', 'approved') for update", [propertyId])).rows;
   for (const o of open) {
     await voidFor(tx, tenantId, o.approval_id, reason, now);
-    await tx.query("update property_messages set status = 'not_sent', not_sent_reason = $2, updated_at = $3 where property_message_id = $1", [o.property_message_id, reason, now]);
+    await tx.query("update property_messages set status = 'not_sent', auto_send_at = null, not_sent_reason = $2, updated_at = $3 where property_message_id = $1", [o.property_message_id, reason, now]);
   }
   return open.length;
 }
@@ -195,22 +208,33 @@ export function createAgentMailConnector(options: { db: Db; mailbox: Mailbox | n
   return {
     async execute(call: ConnectorCall): Promise<ConnectorResult> {
       if (!options.mailbox) throw new ControlError("client_mail_not_connected", "the client's mailbox is not connected");
-      const payload = call.payload as NonNullable<ReturnType<typeof payloadOf>>;
+      const payload = call.payload as NonNullable<ReturnType<typeof autoPayloadOf>>;
+      const auto = call.actionType === AUTO_AGENT_EMAIL_ACTION;
       const claimed = await options.db.tx(call.tenantId, async (tx) => {
         const row = (await tx.query("select * from property_messages where property_message_id = $1 and property_id = $2 and business_id = $3 for update", [payload.message_id, payload.property_id, call.businessId])).rows[0];
         if (!row) return "no_such_message";
-        if (row.status !== "approved") return "already_handled";
-        // Only a yes given while live can send. A yes from dry run never reaches here, and is refused if it does.
-        if (row.approved_mode !== "live") return "approved_in_dry_run";
-        // What is sent is what is stored, and what was approved is the same thing.
-        if (hashPayload(payloadOf(row)) !== hashPayload(payload)) return "message_changed";
+        if (auto) {
+          // On the client's standing instruction: only what the setting itself drafted, only once its wait is over,
+          // and never an offer.
+          if (row.status !== "scheduled" || row.auto !== true || !row.auto_send_at) return "already_handled";
+          if ((row.auto_send_at as Date).getTime() > clock().getTime()) return "not_due";
+          if (row.kind === "offer") return "an_offer_is_never_automatic";
+          if (hashPayload(autoPayloadOf(row)) !== hashPayload(payload)) return "message_changed";
+        } else {
+          if (row.status !== "approved") return "already_handled";
+          // Only a yes given while live can send. A yes from dry run never reaches here, and is refused if it does.
+          if (row.approved_mode !== "live") return "approved_in_dry_run";
+          // What is sent is what is stored, and what was approved is the same thing.
+          if (hashPayload(payloadOf(row)) !== hashPayload(payload)) return "message_changed";
+        }
         if (lintAgentEmail(asDraft(row), row.to_address, await askingPrice(tx, row.property_id)).length > 0) return "fails_checks";
         const blocked = await blockedReason(tx, payload.property_id, payload.to);
         if (blocked) {
-          await tx.query("update property_messages set status = 'not_sent', not_sent_reason = $2, updated_at = $3 where property_message_id = $1", [payload.message_id, blocked, clock()]);
+          await tx.query("update property_messages set status = 'not_sent', auto_send_at = null, not_sent_reason = $2, updated_at = $3 where property_message_id = $1", [payload.message_id, blocked, clock()]);
           return blocked;
         }
-        await tx.query("update property_messages set status = 'sending', updated_at = $2 where property_message_id = $1", [payload.message_id, clock()]);
+        // `approved_mode` is the mode the go-ahead stood in: for an automatic one, the mode it was released in. This connector exists in live mode only.
+        await tx.query("update property_messages set status = 'sending', auto_send_at = null, approved_mode = case when $3 then 'live' else approved_mode end, updated_at = $2 where property_message_id = $1", [payload.message_id, clock(), auto]);
         return null;
       });
       // A fixed code only: an error's own words could carry the address.
@@ -222,7 +246,7 @@ export function createAgentMailConnector(options: { db: Db; mailbox: Mailbox | n
         if (err instanceof MailboxLoginError || err instanceof MailboxUnreachableError) {
           // It certainly did not go: back to where it was, with why.
           const code = err instanceof MailboxLoginError ? "mailbox_login_failed" : "mail_unreachable";
-          await options.db.tx(call.tenantId, (tx) => tx.query("update property_messages set status = 'approved', failure = $2, updated_at = $3 where property_message_id = $1 and status = 'sending'", [payload.message_id, code, clock()]));
+          await options.db.tx(call.tenantId, (tx) => tx.query("update property_messages set status = case when $4 then 'draft' else 'approved' end, approved_mode = case when $4 then null else approved_mode end, failure = $2, updated_at = $3 where property_message_id = $1 and status = 'sending'", [payload.message_id, code, clock(), auto]));
           log(`agent email not sent: ${code} (nothing went)`);
           throw new ControlError(code, "the email was not sent: nothing went");
         }
@@ -326,10 +350,10 @@ export function createMessages(deps: PropertyDeps) {
   };
 
   /** Keep what a person typed as the house's agent, for the next draft. */
-  async function rememberAgent(t: Tx, propertyId: string, to: Recipient, now: Date): Promise<void> {
+  async function rememberAgent(t: Tx, propertyId: string, to: Recipient, now: Date, by: string): Promise<void> {
     await t.query(
-      "update properties set agent_name = $2, agent_email = $3, agent_source = 'typed', updated_at = $4 where property_id = $1 and market = 'on' and (agent_email is distinct from $3 or agent_name is distinct from $2)",
-      [propertyId, to.name, to.email, now]);
+      "update properties set agent_name = $2, agent_email = $3, agent_source = 'typed', agent_typed_by = $5, updated_at = $4 where property_id = $1 and market = 'on' and (agent_email is distinct from $3 or agent_name is distinct from $2)",
+      [propertyId, to.name, to.email, now, by]);
   }
 
   /** Draft one email for a house on the market, from its template. Replaces an open one of the same kind. */
@@ -359,13 +383,13 @@ export function createMessages(deps: PropertyDeps) {
         if (!signer) return { status: 409, reason: "no_client" };
         // Who it goes to: what a person just typed, else what a person typed before or the list file supplied. Never anything else.
         const to: Recipient | null = recipient.to ?? (house.agent_email ? { name: house.agent_name ?? null, email: house.agent_email } : null);
-        if (recipient.to) await rememberAgent(t, propertyId, recipient.to, now);
+        if (recipient.to) await rememberAgent(t, propertyId, recipient.to, now, actor.memberId);
         await lock(t, "property-messages", propertyId, kind);
         // One open email of a kind per house: an older one that has not gone is set aside, and its yes withdrawn.
-        const old = (await t.query("select property_message_id, approval_id from property_messages where property_id = $1 and kind = $2 and status in ('draft', 'waiting', 'approved')", [propertyId, kind])).rows;
+        const old = (await t.query("select property_message_id, approval_id from property_messages where property_id = $1 and kind = $2 and status in ('draft', 'scheduled', 'waiting', 'approved')", [propertyId, kind])).rows;
         for (const o of old) {
           await voidFor(t, tenantId, o.approval_id, "replaced", now);
-          await t.query("update property_messages set status = 'not_sent', not_sent_reason = 'replaced_by_a_newer_draft', updated_at = $2 where property_message_id = $1", [o.property_message_id, now]);
+          await t.query("update property_messages set status = 'not_sent', auto_send_at = null, not_sent_reason = 'replaced_by_a_newer_draft', updated_at = $2 where property_message_id = $1", [o.property_message_id, now]);
         }
         const amount = offer.amount ?? null;
         // The client's own wording if they have saved any, checked again now: a template that breaks a rule is not used.
@@ -429,13 +453,13 @@ export function createMessages(deps: PropertyDeps) {
       const payloadChanged = next.subject !== row.subject || next.body !== row.body || next.to_address !== row.to_address || next.offer_amount !== oldAmount;
       const changed = payloadChanged || next.to_name !== row.to_name;
       if (!changed) return { status: 200, changed: false };
-      if (!["draft", "waiting", "approved", "approved_not_sent"].includes(row.status)) return { status: 409, reason: row.status === "sent" || row.status === "sending" ? "already_sent" : `cannot_change_${row.status}` };
-      if (recipient?.ok && recipient.to) await rememberAgent(t, row.property_id, recipient.to, now);
+      if (!["draft", "scheduled", "waiting", "approved", "approved_not_sent"].includes(row.status)) return { status: 409, reason: row.status === "sent" || row.status === "sending" ? "already_sent" : `cannot_change_${row.status}` };
+      if (recipient?.ok && recipient.to) await rememberAgent(t, row.property_id, recipient.to, now, actor.memberId);
       // What was shown is no longer what would be sent: the yes, or the wait for one, is void, and it is a draft again.
       if (payloadChanged) await voidFor(t, tenantId, row.approval_id, "payload_changed", now);
       await t.query(
         `update property_messages set subject = $2, body = $3, to_name = $4, to_address = $5, offer_amount = $6, offer_set_by = $7, problems = $8::jsonb, warnings = $9::jsonb, updated_at = $10,
-                status = case when $11 then 'draft' else status end, approval_id = case when $11 then null else approval_id end,
+                status = case when $11 then 'draft' else status end, auto_send_at = case when $11 then null else auto_send_at end, approval_id = case when $11 then null else approval_id end,
                 approved_mode = case when $11 then null else approved_mode end, not_sent_reason = case when $11 then null else not_sent_reason end
           where property_message_id = $1`,
         [id, next.subject, next.body, next.to_name, next.to_address, next.offer_amount, next.offer_amount === null ? null : (amount !== oldAmount ? actor.memberId : row.offer_set_by),
@@ -491,7 +515,7 @@ export function createMessages(deps: PropertyDeps) {
       if (row.status === "waiting" && row.approval_id) await decideApproval(db, { tenantId, approvalId: row.approval_id, memberId: actor.memberId, decision: "reject", channel: "app" }, { now });
       await tx(async (t) => {
         await voidFor(t, tenantId, row?.approval_id ?? null, "not_sent_by_client", now);
-        await t.query("update property_messages set status = 'not_sent', not_sent_reason = 'you_said_do_not_send', decided_at = $2, updated_at = $2 where property_message_id = $1 and status in ('draft', 'waiting', 'approved', 'approved_not_sent')", [id, now]);
+        await t.query("update property_messages set status = 'not_sent', auto_send_at = null, not_sent_reason = 'you_said_do_not_send', decided_at = $2, updated_at = $2 where property_message_id = $1 and status in ('draft', 'scheduled', 'waiting', 'approved', 'approved_not_sent')", [id, now]);
         await event(t, row?.business_id, "agent_email_not_sent", "An email to an estate agent was marked not to send");
       });
       deps.changed();
@@ -525,6 +549,12 @@ export function createMessages(deps: PropertyDeps) {
       // now is a NEW yes: it goes back to a draft and through the gateway again, as if it had never been approved.
       if (deps.mode === "dry_run") return { status: 200, result: { status: API_STATUS.approved_not_sent, reason: "dry_run", note: DRY_RUN_NOTE } };
       await tx((t) => t.query("update property_messages set status = 'draft', approval_id = null, approved_mode = null, not_sent_reason = null, updated_at = $2 where property_message_id = $1 and status = 'approved_not_sent'", [id, now]));
+      row = await tx((t) => load(t, id));
+      if (!row) return { status: 404 };
+    }
+    if (row.status === "scheduled") {
+      // "Send" on one that was going to go by itself: it is the client's own yes now, by the ordinary path.
+      await tx((t) => t.query("update property_messages set status = 'draft', auto_send_at = null, not_sent_reason = null, updated_at = $2 where property_message_id = $1 and status = 'scheduled'", [id, now]));
       row = await tx((t) => load(t, id));
       if (!row) return { status: 404 };
     }

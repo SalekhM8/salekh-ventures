@@ -1,5 +1,8 @@
 import type { Mailbox } from "../control/connectors/mailbox.js";
 import type { PostProvider } from "../control/connectors/post.js";
+import type { TitleProvider } from "../control/connectors/title.js";
+import type { ActionTypeRegistry } from "../control/action-types.js";
+import type { Notifier } from "./notices.js";
 import type { Db, Tx } from "../control/db.js";
 import { emitEvent } from "../control/events.js";
 import type { Gateway } from "../control/gateway.js";
@@ -20,13 +23,13 @@ export const DRY_RUN_LETTER_NOTE = "Dry run: this letter would have been posted.
 
 export type Answer<T> = ({ status: 200 } & T) | { status: 404 } | { status: 403 | 409 | 422; reason: string };
 
-export type Status = "draft" | "waiting" | "approved" | "approved_not_sent" | "sending" | "sent" | "failed" | "not_sent";
+export type Status = "draft" | "scheduled" | "waiting" | "approved" | "approved_not_sent" | "sending" | "sent" | "failed" | "not_sent";
 /** As the API says it. */
 export const API_STATUS: Record<Status, string> = {
-  draft: "draft", waiting: "waiting_for_you", approved: "approved", approved_not_sent: "approved_not_sent",
+  draft: "draft", scheduled: "scheduled", waiting: "waiting_for_you", approved: "approved", approved_not_sent: "approved_not_sent",
   sending: "sending", sent: "sent", failed: "failed", not_sent: "not_sent",
 };
-export const OPEN: readonly Status[] = ["draft", "waiting", "approved", "sending"];
+export const OPEN: readonly Status[] = ["draft", "scheduled", "waiting", "approved", "sending"];
 
 export const EMAIL = /^[a-z0-9][a-z0-9._%+'-]*@[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 /** A UK postcode, as written: "ZZ9 9ZZ". */
@@ -135,6 +138,14 @@ export interface PropertyDeps {
   mailbox: Mailbox | null;
   /** The post provider. null: none is connected (there is none yet), so no letter can be posted. */
   post: PostProvider | null;
+  /** The title provider. null: none is connected (there is none yet), so no title can be bought. */
+  title: TitleProvider | null;
+  /** The list of action types the gateway holds: where a standing instruction's rung is written against. */
+  actionTypes: ActionTypeRegistry;
+  /** Sends the client an email to tell them something (never about a house by name). null: none is set up. */
+  notifier: Notifier | null;
+  /** Where the client's room is on the site, for the link in such an email. */
+  houseUrl: string;
   /** Who is signed in for this call (or, where the runner is not told, the tenant's first owner). */
   actor: () => Promise<Member | null>;
   changed: () => void;

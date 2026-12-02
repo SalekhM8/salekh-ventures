@@ -3,7 +3,7 @@ import type { ActionTypeRegistry, Rung } from "./action-types.js";
 import { lock, type Db, type Tx } from "./db.js";
 import { ControlError } from "./errors.js";
 import { emitEvent } from "./events.js";
-import { requireOwner, requireOwnerOrApprover } from "./members.js";
+import { getMember, requireOwner, requireOwnerOrApprover } from "./members.js";
 
 /**
  * Versioned config (BRIEF.md section 9): targets, caps, rungs, schedule,
@@ -233,6 +233,49 @@ export async function promoteRung(db: Db, actionTypes: ActionTypeRegistry, input
       reasonCode: "rung",
       payload: { from, to, reason: input.reason, by: input.memberId },
       now: input.now,
+    });
+    return { rung: to };
+  });
+}
+
+export interface StandingInput {
+  tenantId: string;
+  businessId: string;
+  actionType: string;
+  /** The signed in member giving, or taking back, the instruction. Must be one who may approve. */
+  memberId: string;
+  /** true: these go without asking (rung 3). false: each one needs a yes again (rung 2). */
+  on: boolean;
+  reason: string;
+  now?: Date;
+}
+
+/**
+ * A client's standing instruction for one action type on one floor: rung 3 when it is given, rung 2 when it is
+ * taken back. UI role only. Only for an action type marked `standing` (whose ceiling is rung 3), and only by an
+ * active member who may approve: the person whose yes each one would otherwise need. An owner who may not approve
+ * cannot give it. Whether the conditions for giving it hold is the caller's to check first; this is the one place
+ * the rung is written.
+ */
+export async function setStandingRung(db: Db, actionTypes: ActionTypeRegistry, input: StandingInput): Promise<{ rung: Rung }> {
+  const type = actionTypes.get(input.actionType);
+  if (!type) throw new ControlError("unknown_action_type", "that action type is not on the list");
+  if (type.standing !== true || type.maxRung < 3) throw new ControlError("not_standing", `${type.name} cannot be put on a standing instruction`);
+  if (typeof input.on !== "boolean") throw new ControlError("invalid_config", "on must be true or false");
+  if (typeof input.reason !== "string" || input.reason.trim().length === 0) throw new ControlError("invalid_config", "a reason is needed for every change");
+  return db.tx(input.tenantId, async (tx) => {
+    const member = await getMember(tx, input.memberId);
+    if (!member || !member.active || !member.mayApprove) throw new ControlError("not_permitted", "only an active member who may approve can give a standing instruction");
+    const scope: ConfigScope = { tenantId: input.tenantId, businessId: input.businessId, kind: "rung", key: type.name };
+    await lockScope(tx, scope);
+    const from = await readRung(tx, input.businessId, type.name);
+    const to: Rung = input.on ? 3 : 2;
+    if (from === to) return { rung: to };
+    await writeVersion(tx, { ...scope, value: { rung: to }, changedByKind: "member", memberId: input.memberId, reason: input.reason, now: input.now });
+    await emitEvent(tx, {
+      tenantId: input.tenantId, businessId: input.businessId, type: "config_changed", actionType: type.name, rung: to, reasonCode: "rung",
+      summary: input.on ? `${type.name} was put on a standing instruction (rung 3)` : `${type.name} needs a yes each time again (rung 2)`,
+      payload: { from, to, reason: input.reason, by: input.memberId }, now: input.now,
     });
     return { rung: to };
   });

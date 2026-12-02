@@ -118,18 +118,20 @@ export function parseList(body: unknown, version: unknown): { ok: true; version:
 export interface ImportCounts { total: number; added: number; changed: number; unchanged: number; onMarket: number; offMarket: number }
 
 /** Store a checked list: add the new houses, update those that changed, leave the rest. Never deletes. */
-export async function storeList(tx: Tx, input: { tenantId: string; businessId: string; version: string; houses: ParsedHouse[]; now: Date }): Promise<ImportCounts> {
+export async function storeList(tx: Tx, input: { tenantId: string; businessId: string; version: string; houses: ParsedHouse[]; now: Date; added?: string[] }): Promise<ImportCounts> {
   const counts: ImportCounts = { total: input.houses.length, added: 0, changed: 0, unchanged: 0, onMarket: 0, offMarket: 0 };
   for (const [position, h] of input.houses.entries()) {
     counts[h.market === "on" ? "onMarket" : "offMarket"] += 1;
     const old = (await tx.query("select * from properties where business_id = $1 and address_key = $2 for update", [input.businessId, h.key])).rows[0];
     if (!old) {
-      await tx.query(
+      const made = await tx.query(
         `insert into properties (tenant_id, business_id, address, postcode, address_key, market, price, price_kind, sheet, listing_url, agent_name, agent_email, agent_source, list_version, list_position, created_at, updated_at)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14, $16, $15, $15)`,
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14, $16, $15, $15) returning property_id`,
         [input.tenantId, input.businessId, h.address, h.postcode, h.key, h.market, h.price, h.priceKind, JSON.stringify(h.sheet), h.listingUrl,
          h.agentName, h.agentEmail, h.agentEmail ? "import" : null, input.version, input.now, position]);
       counts.added += 1;
+      // The ids of the houses that are new, for whoever asked (never in an event, never in the answer).
+      input.added?.push(made.rows[0].property_id as string);
       continue;
     }
     // The agent: the file's own, when it gives one. Otherwise whatever a person typed stays, unless the house has left the market.

@@ -29,6 +29,8 @@ export interface TitleRegister {
 
 export interface TitleProvider {
   readonly name: string;
+  /** What one title costs, in pence, as the provider states it. Needed before a title can be bought without asking. */
+  readonly feePence?: number;
   buy(request: TitleRequest): Promise<TitleRegister>;
 }
 
@@ -37,6 +39,7 @@ export function createStubTitleProvider(register: Omit<TitleRegister, "reference
   const bought: TitleRequest[] = [];
   return {
     name: "stub",
+    feePence: register.costPence,
     bought,
     async buy(request) {
       bought.push(request);

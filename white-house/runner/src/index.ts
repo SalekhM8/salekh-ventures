@@ -11,7 +11,8 @@ import { createPostHogConnector } from "./control/connectors/posthog.js";
 import { ADMIN_ONLY_ENV, BOOTSTRAP_FAILED, bootstrapFromEnv, connectionUrls } from "./bootstrap.js";
 import { createDb, isUuid } from "./control/db.js";
 import { installProcessGuard } from "./guard.js";
-import { createRuntime } from "./runtime.js";
+import { createRuntime, DEFAULT_HOUSE_URL } from "./runtime.js";
+import { houseUrlFromEnv, notifierFromEnv } from "./property/notices.js";
 import { createScheduler } from "./scheduler.js";
 import { createWatcher } from "./watcher.js";
 import { keepNotesMonths } from "./outreach/calls.js";
@@ -183,6 +184,14 @@ function buildClientRuntime() {
       : `property: LIVE, but the client's mailbox is not connected (${client.why}). Approved emails wait; nothing is sent.`)
     : "property: DRY RUN. Nothing can be sent or posted: a yes is recorded and that is all. No mailbox is built.");
   console.log("post and title providers: none. Letters are drafted and approved, never posted; titles are bought by hand.");
+  // Emails that tell the client something happened in their room (a count and a link, never a detail).
+  const notify = notifierFromEnv(env);
+  const houseUrl = houseUrlFromEnv(env, DEFAULT_HOUSE_URL);
+  if (!houseUrl) {
+    console.error("NOT STARTED: WH_HOUSE_URL must be a plain https address (where the client's room is on the site).");
+    process.exit(1);
+  }
+  console.log(notify.notifier ? "notices to the client: a sender is set up (a count and a link, never a detail)" : `notices to the client: none will be sent (${notify.why})`);
   const gatewayDb = createDb(urls.gateway as string);
   const runtime = createRuntime({
     gatewayDb, uiDb: createDb(urls.ui as string, 4), agentDb: createDb(urls.agent as string, 4),
@@ -190,10 +199,29 @@ function buildClientRuntime() {
     whRoot: env.WH_ROOT ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.."),
     driver: null, model: null, reach: null, companiesHouse: null, places: null, directReader: null, mailbox: null, ownerMailbox: null,
     apiKeyFor: () => undefined, usdToGbp: 1,
-    property: { mode: propertyMode, mailbox: client.mailbox, post: null, title: null },
+    property: { mode: propertyMode, mailbox: client.mailbox, post: null, title: null, notifier: notify.notifier, houseUrl },
   });
   // The one thing on a schedule here: the weekly summary, Fridays at 08:00 in the tenant's time zone.
-  const scheduler = createScheduler({ db: gatewayDb, tenantId: env.WH_TENANT_ID as string, startRun: (roomId) => runtime.runScheduled(roomId) });
+  const weekly = createScheduler({ db: gatewayDb, tenantId: env.WH_TENANT_ID as string, startRun: (roomId) => runtime.runScheduled(roomId) });
+  // And on the minute: whatever the client's settings say goes without asking and is due, and the notices that are due.
+  let minute: ReturnType<typeof setInterval> | null = null;
+  let busy = false;
+  const scheduler = {
+    start(intervalMs: number) {
+      weekly.start(intervalMs);
+      minute = setInterval(() => {
+        if (busy) return;
+        busy = true;
+        // The error's name only: its message could carry an address.
+        runtime.property.tick().catch((err: unknown) => console.error(`property tick failed: ${err instanceof Error ? err.name : "error"}`)).finally(() => { busy = false; });
+      }, intervalMs);
+      minute.unref();
+    },
+    stop() {
+      weekly.stop();
+      if (minute) clearInterval(minute);
+    },
+  };
   return { runtime, scheduler, watcher: null };
 }
 

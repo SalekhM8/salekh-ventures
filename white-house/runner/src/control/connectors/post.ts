@@ -29,6 +29,8 @@ export interface PostedLetter {
 export interface PostProvider {
   /** For the record: which provider posted it. */
   readonly name: string;
+  /** What one letter costs to post, in pence, as the provider states it. Needed before a letter can go without asking. */
+  readonly quotePence?: number;
   post(letter: LetterToPost): Promise<PostedLetter>;
   /** Does the provider hold a letter with this reference? The read back check. Leave out where it cannot say. */
   holds?(reference: string): Promise<boolean>;
@@ -42,6 +44,7 @@ export function createStubPostProvider(options: { costPence: number; failWith?: 
   const posted: LetterToPost[] = [];
   return {
     name: "stub",
+    quotePence: options.costPence,
     posted,
     async post(letter) {
       if (options.failWith) throw new ControlError(options.failWith, "the stub post provider was told to fail");

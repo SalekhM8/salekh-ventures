@@ -252,6 +252,12 @@ export function createRunnerServer(options: ServerOptions = {}): Server {
         return answer(await p.previewTemplate(id as string, body), (r) => ({ preview: (r as any).preview, problems: (r as any).problems, note: (r as any).note }));
       case "GET summaries":
         return answer(await p.summaries(), (r) => ({ summaries: (r as any).summaries }));
+      case "POST templates/:id/confirm":
+        return answer(await p.confirmTemplate(id as string), (r) => ({ template: (r as any).template }));
+      case "GET settings":
+        return answer(await p.settings(), ({ status: _s, ...rest }) => rest);
+      case "POST settings":
+        return answer(await p.saveSettings(body), ({ status: _s, ...rest }) => rest);
       default:
         return send(res, 404, { error: "not_found" });
     }

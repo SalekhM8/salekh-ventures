@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { postLetterAction } from "../control/action-types.js";
+import { autoLetterAction, postLetterAction } from "../control/action-types.js";
 import { decideApproval } from "../control/approvals.js";
 import { readRung } from "../control/config.js";
 import type { Connector, ConnectorCall, ConnectorResult, ReadBackResult } from "../control/connectors/connector.js";
@@ -43,6 +43,8 @@ export { privacyWording };
  */
 
 export const LETTER_ACTION = postLetterAction.name;
+/** The same letter on the client's standing instruction. */
+export const AUTO_LETTER_ACTION = autoLetterAction.name;
 const MAX_BODY = 4000;
 const NAME_PLACEHOLDER = "[the owner's name, from the title]";
 export const PRIVACY_NOTE = "The privacy wording has not been supplied. This letter carries a placeholder in its place and cannot be posted for real until the wording is agreed.";
@@ -116,6 +118,10 @@ export interface LetterView {
   costPence: number | null;
   reason: string | null;
   note: string | null;
+  /** True when the client's setting drafted it, not a person. */
+  auto: boolean;
+  /** When it will be posted without asking, unless it is stopped first. null: it will not. */
+  sendsAt: string | null;
 }
 
 export const payloadOf = (row: Row): { letter_id: string; property_id: string; owner_name: string; owner_address: string; body: string; pdf_sha256: string } | null =>
@@ -125,7 +131,7 @@ export const payloadOf = (row: Row): { letter_id: string; property_id: string; o
 
 export function viewLetter(row: Row, privacySupplied: boolean): LetterView {
   const payload = payloadOf(row);
-  const open = ["draft", "waiting", "approved", "approved_not_sent"].includes(row.status);
+  const open = ["draft", "scheduled", "waiting", "approved", "approved_not_sent"].includes(row.status);
   return {
     id: row.property_letter_id, propertyId: row.property_id, status: API_STATUS[row.status as Status] ?? row.status,
     ownerName: row.owner_name ?? null, ownerAddress: row.owner_address ?? null, titleNumber: row.title_number ?? null,
@@ -136,11 +142,12 @@ export function viewLetter(row: Row, privacySupplied: boolean): LetterView {
     provider: row.provider ?? null, providerReference: row.provider_reference ?? null, costPence: row.cost_pence === null || row.cost_pence === undefined ? null : Number(row.cost_pence),
     reason: row.status === "sent" ? null : (row.not_sent_reason ?? row.failure ?? null),
     note: row.status === "approved_not_sent" ? DRY_RUN_LETTER_NOTE : null,
+    auto: row.auto === true, sendsAt: row.status === "scheduled" && row.auto_send_at ? (row.auto_send_at as Date).toISOString() : null,
   };
 }
 
 /** Why the owner of this house may not be written to now, or null. */
-async function blockedReason(tx: Tx, propertyId: string, ownerAddress: string | null): Promise<string | null> {
+export async function blockedReason(tx: Tx, propertyId: string, ownerAddress: string | null): Promise<string | null> {
   const p = (await tx.query("select business_id, market, address, postcode from properties where property_id = $1", [propertyId])).rows[0];
   if (!p) return "not_found";
   if (p.market !== "off") return "on_the_market";
@@ -159,10 +166,10 @@ const voidFor = (tx: Tx, tenantId: string, approvalId: string | null, reason: st
 
 /** Set aside every open letter for a house (the client passed on it). Inside the caller's transaction. */
 export async function setAsideLetters(tx: Tx, tenantId: string, propertyId: string, reason: string, now: Date): Promise<number> {
-  const open = (await tx.query("select property_letter_id, approval_id from property_letters where property_id = $1 and status in ('draft', 'waiting', 'approved') for update", [propertyId])).rows;
+  const open = (await tx.query("select property_letter_id, approval_id from property_letters where property_id = $1 and status in ('draft', 'scheduled', 'waiting', 'approved') for update", [propertyId])).rows;
   for (const o of open) {
     await voidFor(tx, tenantId, o.approval_id, reason, now);
-    await tx.query("update property_letters set status = 'not_sent', not_sent_reason = $2, updated_at = $3 where property_letter_id = $1", [o.property_letter_id, reason, now]);
+    await tx.query("update property_letters set status = 'not_sent', auto_send_at = null, not_sent_reason = $2, updated_at = $3 where property_letter_id = $1", [o.property_letter_id, reason, now]);
   }
   return open.length;
 }
@@ -181,12 +188,19 @@ export function createPostConnector(options: { db: Db; post: PostProvider | null
     async execute(call: ConnectorCall): Promise<ConnectorResult> {
       if (!options.post) throw new ControlError("post_not_connected", "no post provider is connected");
       const payload = call.payload as NonNullable<ReturnType<typeof payloadOf>>;
+      const auto = call.actionType === AUTO_LETTER_ACTION;
       const kept: { pdf: Buffer | null } = { pdf: null };
       const claimed = await options.db.tx(call.tenantId, async (tx) => {
         const row = (await tx.query("select * from property_letters where property_letter_id = $1 and property_id = $2 and business_id = $3 for update", [payload.letter_id, payload.property_id, call.businessId])).rows[0];
         if (!row) return "no_such_letter";
-        if (row.status !== "approved") return "already_handled";
-        if (row.approved_mode !== "live") return "approved_in_dry_run";
+        if (auto) {
+          // On the client's standing instruction: only what the setting itself drafted, and only once its wait is over.
+          if (row.status !== "scheduled" || row.auto !== true || !row.auto_send_at) return "already_handled";
+          if ((row.auto_send_at as Date).getTime() > clock().getTime()) return "not_due";
+        } else {
+          if (row.status !== "approved") return "already_handled";
+          if (row.approved_mode !== "live") return "approved_in_dry_run";
+        }
         if (hashPayload(payloadOf(row)) !== hashPayload(payload) || !row.pdf || sha256(row.pdf as Buffer) !== payload.pdf_sha256) return "letter_changed";
         // No letter leaves with the placeholder in it, and none with wording other than the wording in force.
         const privacy = await privacyWording(tx, call.businessId);
@@ -195,10 +209,10 @@ export function createPostConnector(options: { db: Db; post: PostProvider | null
         if (lintLetter(row, privacy, await clientName(tx)).length > 0) return "fails_checks";
         const blocked = await blockedReason(tx, payload.property_id, payload.owner_address);
         if (blocked) {
-          await tx.query("update property_letters set status = 'not_sent', not_sent_reason = $2, updated_at = $3 where property_letter_id = $1", [payload.letter_id, blocked, clock()]);
+          await tx.query("update property_letters set status = 'not_sent', auto_send_at = null, not_sent_reason = $2, updated_at = $3 where property_letter_id = $1", [payload.letter_id, blocked, clock()]);
           return blocked;
         }
-        await tx.query("update property_letters set status = 'sending', updated_at = $2 where property_letter_id = $1", [payload.letter_id, clock()]);
+        await tx.query("update property_letters set status = 'sending', auto_send_at = null, approved_mode = case when $3 then 'live' else approved_mode end, updated_at = $2 where property_letter_id = $1", [payload.letter_id, clock(), auto]);
         kept.pdf = row.pdf as Buffer;
         return null;
       });
@@ -351,10 +365,10 @@ export function createLetters(deps: PropertyDeps) {
         const signer = await clientName(t);
         if (!signer) return { status: 409, reason: "no_client" };
         await lock(t, "property-letters", propertyId);
-        const old = (await t.query("select property_letter_id, approval_id from property_letters where property_id = $1 and status in ('draft', 'waiting', 'approved')", [propertyId])).rows;
+        const old = (await t.query("select property_letter_id, approval_id from property_letters where property_id = $1 and status in ('draft', 'scheduled', 'waiting', 'approved')", [propertyId])).rows;
         for (const o of old) {
           await voidFor(t, tenantId, o.approval_id, "replaced", now);
-          await t.query("update property_letters set status = 'not_sent', not_sent_reason = 'replaced_by_a_newer_draft', updated_at = $2 where property_letter_id = $1", [o.property_letter_id, now]);
+          await t.query("update property_letters set status = 'not_sent', auto_send_at = null, not_sent_reason = 'replaced_by_a_newer_draft', updated_at = $2 where property_letter_id = $1", [o.property_letter_id, now]);
         }
         // The client's own wording if they have saved any, checked again now; then the closing, which is not theirs to change.
         const stored = await templateForDraft(t, house.business_id, "letter");
@@ -405,12 +419,12 @@ export function createLetters(deps: PropertyDeps) {
       const payloadChanged = next.owner_name !== row.owner_name || next.owner_address !== row.owner_address || next.body !== row.body;
       const changed = payloadChanged || next.title_number !== row.title_number;
       if (!changed) return { status: 200, changed: false };
-      if (!["draft", "waiting", "approved", "approved_not_sent"].includes(row.status)) return { status: 409, reason: row.status === "sent" || row.status === "sending" ? "already_sent" : `cannot_change_${row.status}` };
+      if (!["draft", "scheduled", "waiting", "approved", "approved_not_sent"].includes(row.status)) return { status: 409, reason: row.status === "sent" || row.status === "sending" ? "already_sent" : `cannot_change_${row.status}` };
       if (payloadChanged) await voidFor(t, tenantId, row.approval_id, "payload_changed", now);
       const titleChanged = next.owner_name !== row.owner_name || next.owner_address !== row.owner_address;
       await t.query(
         `update property_letters set owner_name = $2, owner_address = $3, title_number = $4, title_entered_by = $5, body = $6, problems = $7::jsonb, updated_at = $8,
-                status = case when $9 then 'draft' else status end, approval_id = case when $9 then null else approval_id end,
+                status = case when $9 then 'draft' else status end, auto_send_at = case when $9 then null else auto_send_at end, approval_id = case when $9 then null else approval_id end,
                 approved_mode = case when $9 then null else approved_mode end, not_sent_reason = case when $9 then null else not_sent_reason end,
                 pdf = case when $9 then null else pdf end, pdf_sha256 = case when $9 then null else pdf_sha256 end
           where property_letter_id = $1`,
@@ -446,7 +460,7 @@ export function createLetters(deps: PropertyDeps) {
     const now = deps.clock();
     await tx(async (t) => {
       await voidFor(t, tenantId, row.approval_id, reason, now);
-      await t.query("update property_letters set status = 'draft', approval_id = null, approved_mode = null, not_sent_reason = null, pdf = null, pdf_sha256 = null, updated_at = $2 where property_letter_id = $1 and status in ('waiting', 'approved', 'approved_not_sent')", [row.property_letter_id, now]);
+      await t.query("update property_letters set status = 'draft', auto_send_at = null, approval_id = null, approved_mode = null, not_sent_reason = null, pdf = null, pdf_sha256 = null, updated_at = $2 where property_letter_id = $1 and status in ('scheduled', 'waiting', 'approved', 'approved_not_sent')", [row.property_letter_id, now]);
     });
     return propose(row.property_letter_id);
   }
@@ -478,7 +492,7 @@ export function createLetters(deps: PropertyDeps) {
       if (row.status === "waiting" && row.approval_id) await decideApproval(db, { tenantId, approvalId: row.approval_id, memberId: actor.memberId, decision: "reject", channel: "app" }, { now });
       await tx(async (t) => {
         await voidFor(t, tenantId, row?.approval_id ?? null, "not_sent_by_client", now);
-        await t.query("update property_letters set status = 'not_sent', not_sent_reason = 'you_said_do_not_send', decided_at = $2, updated_at = $2 where property_letter_id = $1 and status in ('draft', 'waiting', 'approved', 'approved_not_sent')", [id, now]);
+        await t.query("update property_letters set status = 'not_sent', auto_send_at = null, not_sent_reason = 'you_said_do_not_send', decided_at = $2, updated_at = $2 where property_letter_id = $1 and status in ('draft', 'scheduled', 'waiting', 'approved', 'approved_not_sent')", [id, now]);
         await event(t, row?.business_id, "letter_not_sent", "A letter was marked not to post");
       });
       deps.changed();
@@ -491,6 +505,12 @@ export function createLetters(deps: PropertyDeps) {
     if (row.status === "failed") return { status: 409, reason: "already_tried" };
     if (row.status === "not_sent") return { status: 409, reason: row.not_sent_reason ?? "not_sent" };
     if (!row.owner_name || !row.owner_address) return { status: 409, reason: "no_title_details" };
+    if (row.status === "scheduled") {
+      // "Send" on one that was going to go by itself: it is the client's own yes now, by the ordinary path.
+      await backToDraft(row, "sent_by_hand");
+      row = await tx((t) => load(t, id));
+      if (!row) return { status: 404 };
+    }
     // Everything that would stop it waiting is looked at again now, with the wording as it stands at this moment.
     const state = await tx(async (t) => {
       const privacy = await privacyWording(t, row?.business_id);

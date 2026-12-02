@@ -110,7 +110,7 @@ export function createTemplates(deps: PropertyDeps) {
   }
 
   /** Write the next version, if the words differ from those in force. */
-  async function write(kind: TemplateKind, template: Template, change: "saved" | "reset"): Promise<Answer<{ template: TemplateView }>> {
+  async function write(kind: TemplateKind, template: Template, change: "saved" | "reset" | "confirmed"): Promise<Answer<{ template: TemplateView }>> {
     const actor = await deps.actor();
     // The words that go out in the client's name are the client's to change, and nobody else's.
     if (!mayApprove(actor)) return { status: 403, reason: "not_permitted" };
@@ -123,13 +123,14 @@ export function createTemplates(deps: PropertyDeps) {
         if (!floor) return { status: 404 };
         await lock(t, "property-template", floor.businessId, kind);
         const current = await storedTemplate(t, floor.businessId, kind);
-        if (!sameWords(current.template, template)) {
+        // "Confirmed" is a new version with the same words: the client saying the template is right as it stands.
+        if (change === "confirmed" || !sameWords(current.template, template)) {
           // The contact line may be emptied; the table needs something to store, so an empty line is one space.
           await t.query(
             "insert into property_templates (tenant_id, business_id, kind, version, subject, body, change, changed_by, created_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
             [tenantId, floor.businessId, kind, current.version + 1, template.subject, template.body === "" ? " " : template.body, change, actor.memberId, now]);
           // A fixed line: which template, never its words.
-          await roomEvent(t, { tenantId, businessId: floor.businessId, now, reasonCode: `template_${change}`, summary: change === "reset" ? "A template was put back to its default wording" : "A template's wording was changed" });
+          await roomEvent(t, { tenantId, businessId: floor.businessId, now, reasonCode: `template_${change}`, summary: change === "reset" ? "A template was put back to its default wording" : change === "confirmed" ? "The client confirmed a template as it stands" : "A template's wording was changed" });
         }
         return { status: 200, template: await view(t, floor.businessId, kind) };
       });
@@ -156,6 +157,16 @@ export function createTemplates(deps: PropertyDeps) {
     const words = wordsOf(kind, body);
     if (!words) return { status: 422, reason: kind === "letter" || kind === "contact" ? "give the words as body (this kind has no subject)" : "give the subject and the body as text" };
     return write(kind, words, "saved");
+  }
+
+  /** The client says the template in force is right as it stands. Needed before anything made from it goes without a yes. */
+  async function confirm(kind: string): Promise<Answer<{ template: TemplateView }>> {
+    if (!isKind(kind) || kind === "contact" || kind === "offer") return { status: 404 };
+    const stored = await tx(async (t) => {
+      const floor = await propertyFloor(t);
+      return floor ? storedTemplate(t, floor.businessId, kind) : null;
+    });
+    return stored ? write(kind, stored.template, "confirmed") : { status: 404 };
   }
 
   const reset = async (kind: string): Promise<Answer<{ template: TemplateView }>> => (isKind(kind) ? write(kind, DEFAULT_TEMPLATES[kind], "reset") : { status: 404 });
@@ -193,5 +204,5 @@ export function createTemplates(deps: PropertyDeps) {
     });
   }
 
-  return { list, get, save, reset, preview };
+  return { list, get, save, reset, confirm, preview };
 }

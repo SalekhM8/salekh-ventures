@@ -91,7 +91,7 @@ export function openClientDb(label, { passwords = PASSWORDS } = {}) {
       const runtime = createRuntime({
         gatewayDb: client.gatewayDb, uiDb: client.uiDb, agentDb: client.agentDb, tenantId: client.tenantId,
         whRoot: opts.whRoot ?? makeWhRoot(), driver: null, apiKeyFor: () => undefined, now: clock.now, usdToGbp: 1,
-        property: { mode: opts.mode ?? "dry_run", mailbox: opts.mailbox ?? null, post: opts.post ?? null, title: opts.title ?? null },
+        property: { mode: opts.mode ?? "dry_run", mailbox: opts.mailbox ?? null, post: opts.post ?? null, title: opts.title ?? null, notifier: opts.notifier ?? null, houseUrl: "https://house.example.test/house/property" },
         ...(opts.actionTypes ? { actionTypes: opts.actionTypes } : {}),
         ...(opts.connectors ? { connectors: opts.connectors } : {}),
       });

@@ -22,6 +22,7 @@ export {
   getCurrentConfig,
   killSwitchState,
   promoteRung,
+  setStandingRung,
   resumeKillSwitch,
   setConfig,
   type ConfigKind,

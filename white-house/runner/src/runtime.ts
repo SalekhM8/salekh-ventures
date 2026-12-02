@@ -6,7 +6,7 @@ import { DEPARTMENTS, type DepartmentDef } from "./agents/departments.js";
 import type { AgentDriver, DriverResult } from "./agents/driver.js";
 import { prepareSession, type ToolCallLog } from "./agents/session.js";
 import type { MetricRow, ToolBackend } from "./agents/tools.js";
-import { actionTypes as defaultActionTypes, buyTitleAction, createActionTypeRegistry, followupAction, propertyActions, type ActionType, type ActionTypeRegistry } from "./control/action-types.js";
+import { actionTypes as defaultActionTypes, buyTitleAction, createActionTypeRegistry, followupAction, propertyActions, propertyAutoActions, type ActionType, type ActionTypeRegistry } from "./control/action-types.js";
 import { createDryRunConnector } from "./control/connectors/dry.js";
 import type { PostProvider } from "./control/connectors/post.js";
 import { createTitleConnector, type TitleProvider } from "./control/connectors/title.js";
@@ -14,7 +14,11 @@ import { getMember, type Member } from "./control/members.js";
 import { DEPARTMENT as PROPERTY_DEPARTMENT, type PropertyMode } from "./property/common.js";
 import { createPostConnector } from "./property/letters.js";
 import { createAgentMailConnector } from "./property/messages.js";
+import type { Notifier } from "./property/notices.js";
 import { createProperty, type Property } from "./property/room.js";
+
+/** Where a client's room is on the site: the link in an email that tells the client something. */
+export const DEFAULT_HOUSE_URL = "https://www.salekhventures.com/house/property";
 import { createAccounts, type Accounts } from "./accounts.js";
 import { engageKillSwitch, readCurrent, readRung, resumeKillSwitch } from "./control/config.js";
 import { createInstructions, type InstructionView, type OutreachFloor } from "./chief/instructions.js";
@@ -102,7 +106,7 @@ export interface RuntimeOptions {
    * here can send, and whatever mailbox or provider is passed is not kept. `mailbox` is the CLIENT's own mailbox,
    * for emails to estate agents. `post` and `title` are outside services for which only an interface exists so far.
    */
-  property?: { mode?: PropertyMode; mailbox?: Mailbox | null; post?: PostProvider | null; title?: TitleProvider | null };
+  property?: { mode?: PropertyMode; mailbox?: Mailbox | null; post?: PostProvider | null; title?: TitleProvider | null; notifier?: Notifier | null; houseUrl?: string };
 }
 
 export type RoomState = "idle" | "working" | "waiting" | "done" | "failed" | "handoff";
@@ -261,7 +265,7 @@ export function createRuntime(options: RuntimeOptions): Runtime {
   const given = options.actionTypes ?? defaultActionTypes;
   // The follow-up email is always on the list: the runtime holds its connector.
   // Likewise the Property room's three actions: the runtime holds their connectors (in dry run, connectors that refuse).
-  const missing = [followupAction, ...propertyActions].filter((t) => !given.get(t.name));
+  const missing = [followupAction, ...propertyActions, ...propertyAutoActions].filter((t) => !given.get(t.name));
   const actionTypes: ActionTypeRegistry = missing.length === 0
     ? given
     : createActionTypeRegistry([...given.names().map((n) => given.get(n) as ActionType), ...missing]);
@@ -272,6 +276,7 @@ export function createRuntime(options: RuntimeOptions): Runtime {
   const propertyLive = propertyMode === "live";
   const propertyMailbox = propertyLive ? (options.property?.mailbox ?? null) : null;
   const propertyPost = propertyLive ? (options.property?.post ?? null) : null;
+  const propertyTitle = propertyLive ? (options.property?.title ?? null) : null;
   /** Who is signed in for the call in hand, when the server was told (WH_REQUIRE_MEMBER). */
   const acting = new AsyncLocalStorage<string>();
   let unreachableInARow = 0;
@@ -297,7 +302,7 @@ export function createRuntime(options: RuntimeOptions): Runtime {
     // The Property room. Live: the client's mailbox, and the post and title providers behind their interfaces.
     "property-mail": propertyLive ? createAgentMailConnector({ db: gatewayDb, mailbox: propertyMailbox, now: clock }) : createDryRunConnector("the client's mailbox"),
     "property-post": propertyLive ? createPostConnector({ db: gatewayDb, post: propertyPost, now: clock }) : createDryRunConnector("the post"),
-    "property-title": propertyLive ? createTitleConnector({ provider: options.property?.title ?? null }) : createDryRunConnector("the title register") },
+    "property-title": propertyLive ? createTitleConnector({ provider: propertyTitle }) : createDryRunConnector("the title register") },
     now: clock,
   });
   const inFlight = new Map<string, Promise<void>>();
@@ -955,7 +960,9 @@ export function createRuntime(options: RuntimeOptions): Runtime {
 
   // ---- the Property room (a client's tenant) -----------------------------------
   const property = createProperty({
-    db: gatewayDb, uiDb, agentDb, gateway, tenantId, clock, mode: propertyMode, mailbox: propertyMailbox, post: propertyPost,
+    db: gatewayDb, uiDb, agentDb, gateway, tenantId, clock, mode: propertyMode, mailbox: propertyMailbox, post: propertyPost, title: propertyTitle, actionTypes,
+    // A standby sends nothing, so it tells the client nothing either.
+    notifier: standby ? null : (options.property?.notifier ?? null), houseUrl: options.property?.houseUrl ?? DEFAULT_HOUSE_URL,
     actor: () => gatewayDb.tx(tenantId, async (tx) => getMember(tx, await ownerId(tx))), changed,
   });
   const accounts = createAccounts({ db: gatewayDb, tenantId, clock, ownerId: () => gatewayDb.tx(tenantId, ownerId), changed });

@@ -36,6 +36,12 @@ export interface ActionType<P = any> {
    * the audit row.
    */
   privatePayload?: boolean;
+  /**
+   * True for the few action types a CLIENT may put on a standing instruction: a member who may approve each one by
+   * hand may say "these go without asking" (rung 3) and take that back (rung 2), through `setStandingRung`. Every
+   * other action type is raised by an owner alone, one rung at a time.
+   */
+  standing?: boolean;
 }
 
 export interface ActionTypeRegistry {
@@ -221,6 +227,59 @@ export const buyTitleAction: ActionType<TitlePayload> = {
   connector: "property-title",
   privatePayload: true,
 };
+
+// ---- the same three, on the client's standing instruction (ceiling: rung 3) ----
+// Separate action types on purpose. The hand-approved ones above keep a ceiling of rung 2 whatever anyone sets, and
+// an OFFER has no automatic twin at all: this payload cannot carry one.
+
+export const autoAgentEmailPayload = z.strictObject({
+  message_id: uuidText,
+  property_id: uuidText,
+  /** Never "offer": an offer always needs the client's yes. */
+  kind: z.enum(["enquire", "viewing"]),
+  to: z.string().email().max(254),
+  subject: z.string().min(1).max(200),
+  body: z.string().min(1).max(4000),
+});
+export type AutoAgentEmailPayload = z.infer<typeof autoAgentEmailPayload>;
+
+/** An enquiry or a viewing request sent on the client's standing instruction. Counts against the same daily cap. */
+export const autoAgentEmailAction: ActionType<AutoAgentEmailPayload> = {
+  name: "property.send_agent_email_auto",
+  payload: autoAgentEmailPayload,
+  maxRung: 3,
+  cap: { key: "agent_emails_per_day", window: "day", units: () => 1 },
+  undoable: false,
+  connector: "property-mail",
+  privatePayload: true,
+  standing: true,
+};
+
+/** A letter posted on the client's standing instruction. Counts against the same daily cap as one approved by hand. */
+export const autoLetterAction: ActionType<LetterPayload> = {
+  name: "property.post_letter_auto",
+  payload: letterPayload,
+  maxRung: 3,
+  cap: { key: "letters_per_day", window: "day", units: () => 1 },
+  undoable: false,
+  connector: "property-post",
+  privatePayload: true,
+  standing: true,
+};
+
+/** A title bought so that such a letter can be written. Spends money: counts against the same cap in pence. */
+export const autoTitleAction: ActionType<TitlePayload> = {
+  name: "property.buy_title_auto",
+  payload: titlePayload,
+  maxRung: 3,
+  cap: { key: "title_pence_per_day", window: "day", units: (payload) => payload.fee_pence },
+  undoable: false,
+  connector: "property-title",
+  privatePayload: true,
+  standing: true,
+};
+
+export const propertyAutoActions: readonly ActionType[] = [autoAgentEmailAction, autoLetterAction, autoTitleAction];
 
 /** The Property room's actions. The runtime adds them to its list and holds their connectors. */
 export const propertyActions: readonly ActionType[] = [agentEmailAction, postLetterAction, buyTitleAction];
