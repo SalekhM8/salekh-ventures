@@ -63,6 +63,7 @@ const CLIENT_PATHS: ["GET" | "POST", string][] = [
   ["POST", `v1/property/houses/${ID}/messages`], ["POST", `v1/property/houses/${ID}/letters`], ["POST", `v1/property/messages/${ID}`], ["POST", `v1/property/messages/${ID}/decision`],
   ["POST", `v1/property/letters/${ID}`], ["POST", `v1/property/letters/${ID}/decision`], ["GET", `v1/property/letters/${ID}/pdf`], ["POST", "v1/property/suppressions"],
   ["GET", "v1/property/summaries"], ["GET", `v1/outputs/${ID}`], ["POST", `v1/approvals/${ID}`],
+  ["GET", "v1/property/templates"], ["GET", "v1/property/templates/offer"], ["POST", "v1/property/templates/letter"], ["POST", "v1/property/templates/enquire/reset"], ["POST", "v1/property/templates/viewing/preview"],
 ];
 /** The owner's own, and what only an owner may do on a client's tenant. None of it is the client's. */
 const NOT_THE_CLIENTS: ["GET" | "POST", string][] = [
@@ -74,7 +75,7 @@ const NOT_THE_CLIENTS: ["GET" | "POST", string][] = [
   ["GET", `v1/rooms/${room}/approvals`], ["POST", `v1/rooms/${room}/run`],
   // And things that are not routes at all, or try to climb out of one.
   ["GET", "v1"], ["GET", "health"], ["GET", "v1/property"], ["GET", "v1/property/houses/../../house"], ["GET", "v1/property/houses/%2e%2e/%2e%2e/house"], ["GET", `v1/outputs/${ID}/../../house`],
-  ["GET", "v1/property/houses/not-an-id"], ["POST", `v1/property/houses/${ID}/title`], ["GET", `v1/property/letters/${ID}/pdf/extra`], ["GET", "v2/property/houses"],
+  ["GET", "v1/property/houses/not-an-id"], ["GET", "v1/property/templates/sms"], ["POST", "v1/property/templates/offer/delete"], ["POST", `v1/property/houses/${ID}/title`], ["GET", `v1/property/letters/${ID}/pdf/extra`], ["GET", "v2/property/houses"],
 ];
 
 test("isolation item 1, the session: a link made for the client yields only the client's session; a changed tenant or member fails; an address not on the list gets no email", () => {
@@ -177,7 +178,7 @@ test("the owner: their own house on their own runner as before; a client's tenan
   assert.deepEqual(c.toOwner(), []);
   // What is the client's alone is not offered to the owner there (the runner would refuse it in any case), nor the owner's other rooms.
   const m = c.calls.length;
-  for (const [method, path] of [["POST", `v1/property/houses/${ID}/decision`], ["POST", `v1/property/messages/${ID}/decision`], ["POST", `v1/property/letters/${ID}/decision`], ["POST", `v1/approvals/${ID}`], ["POST", "v1/ask"], ["GET", "v1/rooms/salekh-ventures:outreach/followups"]] as const) {
+  for (const [method, path] of [["POST", `v1/property/houses/${ID}/decision`], ["POST", `v1/property/messages/${ID}/decision`], ["POST", `v1/property/letters/${ID}/decision`], ["POST", `v1/approvals/${ID}`], ["POST", "v1/ask"], ["GET", "v1/rooms/salekh-ventures:outreach/followups"], ["POST", "v1/property/templates/offer"], ["POST", "v1/property/templates/offer/reset"]] as const) {
     assert.equal((await ask(c, OWNER_ON_CLIENT, method, path)).status, 404, path);
   }
   assert.equal(c.calls.length, m);

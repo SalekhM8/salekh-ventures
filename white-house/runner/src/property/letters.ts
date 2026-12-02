@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { postLetterAction } from "../control/action-types.js";
 import { decideApproval } from "../control/approvals.js";
-import { readCurrent, readRung } from "../control/config.js";
+import { readRung } from "../control/config.js";
 import type { Connector, ConnectorCall, ConnectorResult, ReadBackResult } from "../control/connectors/connector.js";
 import type { PostProvider } from "../control/connectors/post.js";
 import { isUniqueViolation, isUuid, lock, type Db, type Tx } from "../control/db.js";
@@ -13,7 +13,10 @@ import {
   POSTCODE, roomEvent, voidApproval, type Answer, type PropertyDeps, type Row, type Status,
 } from "./common.js";
 import { renderLetterPdf } from "./pdf.js";
-import { LETTER_WORDING_KEY, letterTemplate, PRIVACY_PLACEHOLDER } from "./templates.js";
+import { privacyWording } from "./privacy.js";
+import { templateForDraft } from "./template-store.js";
+import { buildLetter, hasLetterClosing, PRIVACY_PLACEHOLDER } from "./templates.js";
+export { privacyWording };
 
 /**
  * Letters to the owners of houses that are not on the market. The owner is a private individual, so:
@@ -63,7 +66,7 @@ export function renderLetter(letter: LetterDraft, privacy: string | null) {
  * words. Empty: it passes. (Whether the privacy wording has been supplied is checked apart from these, because
  * a letter may be drafted and approved in dry run without it.)
  */
-export function lintLetter(letter: LetterDraft, privacy: string | null): string[] {
+export function lintLetter(letter: LetterDraft, privacy: string | null, sender: string | null = null): string[] {
   const problems: string[] = [];
   const body = (letter.body ?? "").trim();
   if (!letter.owner_name?.trim()) problems.push("it has no owner's name: type it in from the title");
@@ -79,6 +82,8 @@ export function lintLetter(letter: LetterDraft, privacy: string | null): string[
   if (!body) problems.push("the letter is empty");
   if (body.length > MAX_BODY) problems.push(`the letter is longer than ${MAX_BODY} characters`);
   if (hasPlaceholder(body)) problems.push("it still has a part in [square brackets] to fill in or take out");
+  // The closing says who the letter is from. It is fixed: a letter from which it has been changed or cut is refused.
+  if (body && sender !== null && !hasLetterClosing(body, sender)) problems.push(`the closing is fixed and must stay as it was: "Yours sincerely," then ${sender}, with at most your contact line under the name`);
   if (body) {
     const page = renderLetter({ ...letter, body }, privacy);
     if (!page.fits) problems.push("it is too long for one page");
@@ -134,13 +139,6 @@ export function viewLetter(row: Row, privacySupplied: boolean): LetterView {
   };
 }
 
-/** The agreed privacy wording for this floor's letters, or null when none has been supplied. */
-export async function privacyWording(tx: Tx, businessId: string): Promise<string | null> {
-  const stored = await readCurrent(tx, { businessId, kind: "setting", key: LETTER_WORDING_KEY });
-  const text = (stored?.value as { privacy?: unknown } | undefined)?.privacy;
-  return typeof text === "string" && text.trim() && !hasPlaceholder(text) ? text.trim() : null;
-}
-
 /** Why the owner of this house may not be written to now, or null. */
 async function blockedReason(tx: Tx, propertyId: string, ownerAddress: string | null): Promise<string | null> {
   const p = (await tx.query("select business_id, market, address, postcode from properties where property_id = $1", [propertyId])).rows[0];
@@ -194,7 +192,7 @@ export function createPostConnector(options: { db: Db; post: PostProvider | null
         const privacy = await privacyWording(tx, call.businessId);
         if (!privacy) return "privacy_wording_missing";
         if (sha256(renderLetter(row, privacy).pdf) !== payload.pdf_sha256) return "letter_changed";
-        if (lintLetter(row, privacy).length > 0) return "fails_checks";
+        if (lintLetter(row, privacy, await clientName(tx)).length > 0) return "fails_checks";
         const blocked = await blockedReason(tx, payload.property_id, payload.owner_address);
         if (blocked) {
           await tx.query("update property_letters set status = 'not_sent', not_sent_reason = $2, updated_at = $3 where property_letter_id = $1", [payload.letter_id, blocked, clock()]);
@@ -284,7 +282,7 @@ export function createLetters(deps: PropertyDeps) {
   /** Why a draft cannot wait for a yes just now, or null. */
   async function heldReason(t: Tx, row: Row, privacy: string | null): Promise<string | null> {
     if (!row.owner_name || !row.owner_address) return "no_title_details";
-    if (lintLetter(row, privacy).length > 0) return "fails_checks";
+    if (lintLetter(row, privacy, await clientName(t)).length > 0) return "fails_checks";
     const blocked = await blockedReason(t, row.property_id, row.owner_address);
     if (blocked) return blocked;
     // In live mode nothing waits for a yes while the privacy wording is the placeholder.
@@ -358,12 +356,15 @@ export function createLetters(deps: PropertyDeps) {
           await voidFor(t, tenantId, o.approval_id, "replaced", now);
           await t.query("update property_letters set status = 'not_sent', not_sent_reason = 'replaced_by_a_newer_draft', updated_at = $2 where property_letter_id = $1", [o.property_letter_id, now]);
         }
-        const draft: LetterDraft = { owner_name: title.name ?? null, owner_address: title.address ?? null, body: letterTemplate({ ownerName: title.name ?? null, address: house.address, postcode: house.postcode, clientName: signer }) };
+        // The client's own wording if they have saved any, checked again now; then the closing, which is not theirs to change.
+        const stored = await templateForDraft(t, house.business_id, "letter");
+        if (!stored.ok) return { status: 409, reason: "template_not_valid" };
+        const draft: LetterDraft = { owner_name: title.name ?? null, owner_address: title.address ?? null, body: buildLetter(stored.template, { ownerName: title.name ?? null, address: house.address, postcode: house.postcode, clientName: signer, contact: stored.contact }) };
         await t.query(
           `insert into property_letters (property_letter_id, tenant_id, business_id, property_id, owner_name, owner_address, title_number, title_entered_by, body, problems, status, created_by, created_at, updated_at)
            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, 'draft', $11, $12, $12)`,
           [id, tenantId, house.business_id, propertyId, draft.owner_name, draft.owner_address, title.title ?? null, draft.owner_name ? actor.memberId : null, draft.body,
-           JSON.stringify(lintLetter(draft, await privacyWording(t, house.business_id))), actor.memberId, now]);
+           JSON.stringify(lintLetter(draft, await privacyWording(t, house.business_id), signer)), actor.memberId, now]);
         await event(t, house.business_id, "letter_drafted", "A letter to the owner of a house was drafted");
         return { status: 200, ok: true };
       });
@@ -414,7 +415,7 @@ export function createLetters(deps: PropertyDeps) {
                 pdf = case when $9 then null else pdf end, pdf_sha256 = case when $9 then null else pdf_sha256 end
           where property_letter_id = $1`,
         [id, next.owner_name, next.owner_address, next.title_number, next.owner_name ? (titleChanged ? actor.memberId : row.title_entered_by) : null, next.body,
-         JSON.stringify(lintLetter(next, await privacyWording(t, row.business_id))), now, payloadChanged]);
+         JSON.stringify(lintLetter(next, await privacyWording(t, row.business_id), await clientName(t))), now, payloadChanged]);
       await event(t, row.business_id, "letter_edited", "A letter to the owner of a house was edited");
       return { status: 200, changed: payloadChanged };
     });

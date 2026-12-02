@@ -21,6 +21,9 @@ const sha = (buffer) => createHash("sha256").update(buffer).digest("hex");
 /** The body with the two parts only the client can write filled in. */
 const filled = (body) => body.replace(/\[Say here, in your own words[^\]]*\]/, "I live nearby and I am looking for a house to buy on this road.").replace(/\[Say here how[^\]]*\]/, "You can write to me at the address above.");
 
+/** A line added to a letter's own words, above the closing (which is fixed and must stay last). */
+const withPs = (body) => body.replace("\n\nYours sincerely,", "\n\nP.S. A fixture line.\n\nYours sincerely,");
+
 async function room(opts = {}) {
   const client = opts.client ?? (await db.newClient());
   const s = await db.serve(client, opts);
@@ -148,7 +151,7 @@ test("approved in dry run: a PDF is made and kept, the yes is recorded and spent
   assert.deepEqual((await r.s.call("GET", "/v1/property/houses")).body.post, { connected: false });
 
   // An edit after the yes makes it a draft again, with a new PDF; a new draft for the same house sets the old one aside.
-  const edited = (await r.edit(letter.id, { body: `${letter.body}\n\nP.S. A fixture line.` })).body.letter;
+  const edited = (await r.edit(letter.id, { body: withPs(letter.body) })).body.letter;
   assert.deepEqual([edited.status, edited.pdfSha256 !== letter.pdfSha256], ["waiting_for_you", true]);
   const again = (await r.draft(r.off[0], OWNER)).body.letter;
   assert.deepEqual([(await r.row(letter.id)).status, (await r.row(letter.id)).not_sent_reason, again.status], ["not_sent", "replaced_by_a_newer_draft", "draft"]);
@@ -196,7 +199,7 @@ test("live: a letter cannot wait, be approved or go while the privacy wording is
   assert.deepEqual((await r.wording(WORDING)).body, { ok: true, supplied: true });
   assert.deepEqual((await r.s.call("GET", "/v1/property/houses")).body.letterWording, { supplied: true });
 
-  const ready = (await r.edit(held.letter.id, { body: `${held.letter.body}\n\nP.S. A fixture line.` })).body;
+  const ready = (await r.edit(held.letter.id, { body: withPs(held.letter.body) })).body;
   assert.deepEqual([ready.letter.status, ready.held, ready.letter.notes], ["waiting_for_you", null, []]);
   const file = (await r.pdf(ready.letter.id)).bytes.toString("latin1");
   assert.match(file, /FIXTURE PRIVACY WORDING/);

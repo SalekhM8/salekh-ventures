@@ -12,7 +12,8 @@ import {
   API_STATUS, checkRecipient, clientName, closeDryRunApproval, DEPARTMENT, DRY_RUN_NOTE, EMAIL, formatPounds, hasPlaceholder, latestDecision,
   mayApprove, mayPrepare, roomEvent, voidApproval, type Answer, type PropertyDeps, type Recipient, type Row, type Status,
 } from "./common.js";
-import { emailTemplate, MESSAGE_KINDS, SUBJECT_TO_CONTRACT, withOfferFigure, type MessageKind } from "./templates.js";
+import { templateForDraft } from "./template-store.js";
+import { buildEmail, MESSAGE_KINDS, SUBJECT_TO_CONTRACT, withOfferFigure, type MessageKind } from "./templates.js";
 
 /**
  * Emails to estate agents, from the CLIENT's own mailbox: an enquiry, a request to view, or an offer. Modelled on
@@ -43,7 +44,7 @@ export interface EmailDraft { kind: MessageKind; subject: string; body: string; 
  * The checks every email must pass before it can wait for a yes or be sent, whoever wrote it. Returns what is
  * wrong, in plain words. Empty: it passes.
  */
-export function lintAgentEmail(draft: EmailDraft, to: string | null): string[] {
+export function lintAgentEmail(draft: EmailDraft, to: string | null, askingPrice: number | null = null): string[] {
   const problems: string[] = [];
   const subject = draft.subject ?? "";
   const body = (draft.body ?? "").trim();
@@ -66,8 +67,9 @@ export function lintAgentEmail(draft: EmailDraft, to: string | null): string[] {
       if (other !== undefined) problems.push(`the message has another money figure in it (${formatPounds(other)}): an offer states one figure, the offer itself`);
     }
     if (!body.toLowerCase().includes(SUBJECT_TO_CONTRACT)) problems.push(`an offer must say "${SUBJECT_TO_CONTRACT}" in the message`);
-  } else if (figures.length > 0) {
-    problems.push("an enquiry or a viewing request must not contain a price: use Make an offer for that");
+  } else if (figures.some((f) => f[2] !== undefined || askingPrice === null || Number((f[1] as string).replace(/,/g, "")) !== askingPrice)) {
+    // The asking price is a fact from the listing and may be stated. Any other figure is the start of an offer.
+    problems.push("an enquiry or a viewing request must not contain a price other than the asking price: use Make an offer for that");
   }
   // Checked last, so the offer's own missing figure is named first.
   if (hasPlaceholder(`${subject}\n${body}`)) problems.push("it still has a part in [square brackets] to fill in or take out");
@@ -141,6 +143,12 @@ export function viewMessage(row: Row): MessageView {
   };
 }
 
+/** The house's asking price: the one figure an enquiry or a viewing request may state. */
+async function askingPrice(tx: Tx, propertyId: string): Promise<number | null> {
+  const p = (await tx.query("select price, market from properties where property_id = $1", [propertyId])).rows[0];
+  return p && p.market === "on" ? Number(p.price) : null;
+}
+
 /** Why this house's agent may not be written to now, or null. */
 async function blockedReason(tx: Tx, propertyId: string, to: string | null): Promise<string | null> {
   const p = (await tx.query("select business_id, market from properties where property_id = $1", [propertyId])).rows[0];
@@ -196,7 +204,7 @@ export function createAgentMailConnector(options: { db: Db; mailbox: Mailbox | n
         if (row.approved_mode !== "live") return "approved_in_dry_run";
         // What is sent is what is stored, and what was approved is the same thing.
         if (hashPayload(payloadOf(row)) !== hashPayload(payload)) return "message_changed";
-        if (lintAgentEmail(asDraft(row), row.to_address).length > 0) return "fails_checks";
+        if (lintAgentEmail(asDraft(row), row.to_address, await askingPrice(tx, row.property_id)).length > 0) return "fails_checks";
         const blocked = await blockedReason(tx, payload.property_id, payload.to);
         if (blocked) {
           await tx.query("update property_messages set status = 'not_sent', not_sent_reason = $2, updated_at = $3 where property_message_id = $1", [payload.message_id, blocked, clock()]);
@@ -275,7 +283,7 @@ export function createMessages(deps: PropertyDeps) {
   /** Why a draft cannot wait for a yes just now, or null. */
   async function heldReason(t: Tx, row: Row): Promise<string | null> {
     if (!row.to_address) return "no_recipient";
-    if (lintAgentEmail(asDraft(row), row.to_address).length > 0) return "fails_checks";
+    if (lintAgentEmail(asDraft(row), row.to_address, await askingPrice(t, row.property_id)).length > 0) return "fails_checks";
     return blockedReason(t, row.property_id, row.to_address);
   }
 
@@ -360,12 +368,15 @@ export function createMessages(deps: PropertyDeps) {
           await t.query("update property_messages set status = 'not_sent', not_sent_reason = 'replaced_by_a_newer_draft', updated_at = $2 where property_message_id = $1", [o.property_message_id, now]);
         }
         const amount = offer.amount ?? null;
-        const draft = { kind, ...emailTemplate(kind, { address: house.address, postcode: house.postcode, agentName: to?.name ?? null, clientName: signer, offerAmount: amount }), offer_amount: amount };
+        // The client's own wording if they have saved any, checked again now: a template that breaks a rule is not used.
+        const stored = await templateForDraft(t, house.business_id, kind);
+        if (!stored.ok) return { status: 409, reason: "template_not_valid" };
+        const draft = { kind, ...buildEmail(kind, stored.template, { address: house.address, postcode: house.postcode, agentName: to?.name ?? null, clientName: signer, offerAmount: amount, askingPrice: Number(house.price), listingUrl: house.listing_url ?? null, contact: stored.contact }), offer_amount: amount };
         await t.query(
           `insert into property_messages (property_message_id, tenant_id, business_id, property_id, kind, offer_amount, offer_set_by, to_name, to_address, subject, body, problems, warnings, status, created_by, created_at, updated_at)
            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::jsonb, 'draft', $14, $15, $15)`,
           [id, tenantId, house.business_id, propertyId, kind, amount, amount === null ? null : actor.memberId, to?.name ?? null, to?.email ?? null, draft.subject, draft.body,
-           JSON.stringify(lintAgentEmail(draft, to?.email ?? null)), JSON.stringify(offerWarnings(draft, house.sheet, Number(house.price))), actor.memberId, now]);
+           JSON.stringify(lintAgentEmail(draft, to?.email ?? null, Number(house.price))), JSON.stringify(offerWarnings(draft, house.sheet, Number(house.price))), actor.memberId, now]);
         await event(t, house.business_id, "agent_email_drafted", "An email to an estate agent was drafted");
         return { status: 200, ok: true };
       });
@@ -428,7 +439,7 @@ export function createMessages(deps: PropertyDeps) {
                 approved_mode = case when $11 then null else approved_mode end, not_sent_reason = case when $11 then null else not_sent_reason end
           where property_message_id = $1`,
         [id, next.subject, next.body, next.to_name, next.to_address, next.offer_amount, next.offer_amount === null ? null : (amount !== oldAmount ? actor.memberId : row.offer_set_by),
-         JSON.stringify(lintAgentEmail(next, next.to_address)), JSON.stringify(offerWarnings(next, house?.sheet, house ? Number(house.price) : null)), now, payloadChanged]);
+         JSON.stringify(lintAgentEmail(next, next.to_address, house ? Number(house.price) : null)), JSON.stringify(offerWarnings(next, house?.sheet, house ? Number(house.price) : null)), now, payloadChanged]);
       await event(t, row.business_id, "agent_email_edited", "An email to an estate agent was edited");
       return { status: 200, changed: payloadChanged };
     });
@@ -495,7 +506,7 @@ export function createMessages(deps: PropertyDeps) {
     const payload = payloadOf(row);
     if (!payload) return { status: 409, reason: row.to_address ? "no_offer_figure" : "no_recipient" };
     if (hashPayload(payload) !== payloadHash) return { status: 409, reason: "payload_mismatch" };
-    if (lintAgentEmail(asDraft(row), row.to_address).length > 0) return { status: 409, reason: "fails_checks" };
+    if (lintAgentEmail(asDraft(row), row.to_address, await tx((t) => askingPrice(t, row?.property_id))).length > 0) return { status: 409, reason: "fails_checks" };
     // Who may be written to is looked at again now: a house passed on, or an address suppressed, since it was put to wait.
     const blocked = await tx((t) => blockedReason(t, row?.property_id, row?.to_address));
     if (blocked) {

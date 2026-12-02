@@ -223,6 +223,16 @@ export function createRunnerServer(options: ServerOptions = {}): Server {
         return answer(await p.suppress(body), (r) => ({ ok: true, added: (r as any).added }));
       case "POST letter-wording":
         return answer(await p.setWording(body), (r) => ({ ok: true, supplied: (r as any).supplied }));
+      case "GET templates":
+        return answer(await p.listTemplates(), (r) => ({ templates: (r as any).templates }));
+      case "GET templates/:id":
+        return answer(await p.getTemplate(id as string), (r) => ({ template: (r as any).template, history: (r as any).history }));
+      case "POST templates/:id":
+        return answer(await p.saveTemplate(id as string, body), (r) => ({ template: (r as any).template }));
+      case "POST templates/:id/reset":
+        return answer(await p.resetTemplate(id as string), (r) => ({ template: (r as any).template }));
+      case "POST templates/:id/preview":
+        return answer(await p.previewTemplate(id as string, body), (r) => ({ preview: (r as any).preview, problems: (r as any).problems, note: (r as any).note }));
       case "GET summaries":
         return answer(await p.summaries(), (r) => ({ summaries: (r as any).summaries }));
       default:

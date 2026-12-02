@@ -23,6 +23,7 @@ type Method = "GET" | "POST";
 type Rule = [Method | "ANY", RegExp];
 
 const ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const KIND = "(enquire|viewing|offer|letter|contact)";
 const ROOM = "[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*";
 const rule = (method: Rule[0], pattern: string): Rule => [method, new RegExp(`^${pattern}$`)];
 
@@ -53,6 +54,9 @@ const PROPERTY_SHARED: Rule[] = [
   rule("POST", "v1/property/suppressions"),
   rule("GET", "v1/property/summaries"),
   rule("GET", `v1/outputs/${ID}`),
+  rule("GET", "v1/property/templates"),
+  rule("GET", `v1/property/templates/${KIND}`),
+  rule("POST", `v1/property/templates/${KIND}/preview`),
 ];
 
 /** The client's alone: Interested or Pass, and the yes. */
@@ -61,6 +65,9 @@ const CLIENT_ONLY: Rule[] = [
   rule("POST", `v1/property/messages/${ID}/decision`),
   rule("POST", `v1/property/letters/${ID}/decision`),
   rule("POST", `v1/approvals/${ID}`),
+  // The words that go out in the client's name are the client's to change.
+  rule("POST", `v1/property/templates/${KIND}`),
+  rule("POST", `v1/property/templates/${KIND}/reset`),
 ];
 
 /** The owner's alone, on a client's tenant. */

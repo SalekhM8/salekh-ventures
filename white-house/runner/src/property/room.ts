@@ -10,6 +10,7 @@ import {
 import { parseList, storeList, type ImportCounts } from "./import.js";
 import { createLetters, LETTER_ACTION, privacyWording, setAsideLetters, type LetterView } from "./letters.js";
 import { AGENT_EMAIL_ACTION, createMessages, setAsideMessages, type MessageView } from "./messages.js";
+import { createTemplates } from "./template-store.js";
 import { LETTER_WORDING_KEY, MAX_PRIVACY_CHARS } from "./templates.js";
 import { gatherWeekly, renderWeekly, weeklyTitle } from "./weekly.js";
 
@@ -62,6 +63,7 @@ export function createProperty(deps: PropertyDeps) {
   const tx = <T>(fn: (tx: Tx) => Promise<T>) => db.tx(tenantId, fn);
   const messages = createMessages(deps);
   const letters = createLetters(deps);
+  const templates = createTemplates(deps);
   const floor = () => tx(propertyFloor);
 
   /** The floor and who is asking, or the answer to give when either is missing. */
@@ -315,6 +317,7 @@ export function createProperty(deps: PropertyDeps) {
   return {
     floor, importList, houses, house, decide, decisions, setAgent, suppress, setWording, summaries, writeWeekly, decideByApproval,
     createMessage: guarded(messages.create), editMessage: guarded(messages.edit), decideMessage: guarded(messages.decide),
+    listTemplates: guarded(templates.list), getTemplate: guarded(templates.get), saveTemplate: guarded(templates.save), resetTemplate: guarded(templates.reset), previewTemplate: guarded(templates.preview),
     createLetter: guarded(letters.create), editLetter: guarded(letters.edit), decideLetter: guarded(letters.decide), letterPdf: guarded(letters.pdf),
 
   };
