@@ -53,6 +53,8 @@ create table properties (
   agent_email  text check (agent_email is null or length(agent_email) between 3 and 254),
   agent_source text check (agent_source is null or agent_source in ('import', 'typed')),
   list_version text not null check (length(list_version) between 1 and 60),
+  -- Where the house stood in the list it was last imported from, so it can be shown in the list's own order.
+  list_position integer not null default 0 check (list_position >= 0),
   created_at   timestamptz not null default now(),
   updated_at   timestamptz not null default now(),
   foreign key (tenant_id, business_id) references businesses (tenant_id, business_id),
@@ -209,7 +211,7 @@ end $$;
 
 -- No delete for anyone. A decision is never changed.
 grant select, insert on properties, property_decisions, property_messages, property_letters to wh_gateway;
-grant update (price, price_kind, market, sheet, listing_url, agent_name, agent_email, agent_source, list_version, updated_at)
+grant update (price, price_kind, market, sheet, listing_url, agent_name, agent_email, agent_source, list_version, list_position, updated_at)
   on properties to wh_gateway;
 grant update (offer_amount, offer_set_by, to_name, to_address, subject, body, problems, warnings, status, not_sent_reason,
               approval_id, approved_mode, from_address, message_id, failure, updated_at, decided_at, sent_at)
