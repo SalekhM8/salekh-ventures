@@ -1,0 +1,1103 @@
+[
+ {
+  "a": "1 Fixture Alder Row, ZZ1 1ZZ",
+  "tier": 2,
+  "price": 180000,
+  "price_kind": "asking",
+  "fa": 81,
+  "type": "T",
+  "band": null,
+  "worth_now": 270000.0,
+  "worth_note": "middle of 74 similar-size terraced sales in ZZ1 1 since 2024",
+  "plays": [
+   {
+    "name": "Refurbish and sell",
+    "value": 289000.0,
+    "value_note": "done up: top quarter of 74 similar-size terraced sales in ZZ1 1 since 2024",
+    "months": 12,
+    "numbers": {
+     "price": 180000,
+     "stamp_duty": 10100,
+     "legal": 3000,
+     "works": 28350,
+     "finance": 0,
+     "selling": 5786,
+     "all_in": 227236
+    },
+    "profit": 62000.0,
+    "max_price": 193000.0,
+    "break_even": 237000.0,
+    "tested": "back-tested (London 2016-21)",
+    "profit_at_max": 48000.0
+   }
+  ],
+  "best": "Refurbish and sell",
+  "best_profit": 62000.0,
+  "conservation": false,
+  "listed": "",
+  "a4_ext": false,
+  "url": "https://listings.example.test/house/1",
+  "checks": [
+   "listing says it needs work: the refurbishment uplift applies"
+  ],
+  "street_sales": [
+   [
+    "100 Fixture Alder Row",
+    "2025-03",
+    260000
+   ]
+  ],
+  "comps": "74 similar-size terraced sales in ZZ1 1 since 2024"
+ },
+ {
+  "a": "2 Fixture Bramble Row, ZZ2 2ZZ",
+  "tier": 2,
+  "price": 200000,
+  "price_kind": "asking",
+  "fa": 88,
+  "type": "S",
+  "band": null,
+  "worth_now": 327000.0,
+  "worth_note": "middle of 235 similar-size semi-detached sales in ZZ2 2 since 2024",
+  "plays": [
+   {
+    "name": "Refurbish and sell",
+    "value": 367000.0,
+    "value_note": "done up: top quarter of 235 similar-size semi-detached sales in ZZ2 2 since 2024",
+    "months": 12,
+    "numbers": {
+     "price": 200000,
+     "stamp_duty": 11500,
+     "legal": 3000,
+     "works": 39645,
+     "finance": 0,
+     "selling": 7342,
+     "all_in": 261487
+    },
+    "profit": 106000.0,
+    "max_price": 241000.0,
+    "break_even": 296000.0,
+    "tested": "back-tested (London 2016-21)",
+    "profit_at_max": 61000.0
+   }
+  ],
+  "best": "Refurbish and sell",
+  "best_profit": 106000.0,
+  "conservation": false,
+  "listed": "",
+  "a4_ext": false,
+  "url": "https://listings.example.test/house/2",
+  "checks": [
+   "condition not stated in the listing: confirm at the viewing",
+   "the listing gives no house number, so size is the agent's figure and the house's own records are not checked"
+  ],
+  "street_sales": [
+   [
+    "100 Fixture Cobalt Row",
+    "2025-05",
+    225000
+   ],
+   [
+    "101 Fixture Cobalt Row",
+    "2024-10",
+    350000
+   ],
+   [
+    "102 Fixture Cobalt Row",
+    "2024-08",
+    225000
+   ]
+  ],
+  "comps": "235 similar-size semi-detached sales in ZZ2 2 since 2024"
+ },
+ {
+  "a": "3 Fixture Dapple Row, ZZ3 3ZZ",
+  "tier": 4,
+  "price": 75000,
+  "price_kind": "asking",
+  "fa": 109,
+  "type": "S",
+  "band": null,
+  "worth_now": 236000.0,
+  "worth_note": "middle of 32 similar-size semi-detached sales in ZZ3 3 since 2024",
+  "plays": [
+   {
+    "name": "Refurbish and sell",
+    "value": 204000.0,
+    "value_note": "done up: top quarter of 32 similar-size semi-detached sales in ZZ3 3 since 2024 (capped, see checks)",
+    "months": 12,
+    "numbers": {
+     "price": 75000,
+     "stamp_duty": 3750,
+     "legal": 3000,
+     "works": 54500,
+     "finance": 0,
+     "selling": 4075,
+     "all_in": 140325
+    },
+    "profit": 63000.0,
+    "max_price": 103000.0,
+    "break_even": 135000.0,
+    "tested": "back-tested (London 2016-21)",
+    "profit_at_max": 34000.0
+   }
+  ],
+  "best": "Refurbish and sell",
+  "best_profit": 63000.0,
+  "conservation": false,
+  "listed": "",
+  "a4_ext": false,
+  "url": "https://listings.example.test/house/3",
+  "checks": [
+   "done-up value capped at 25% above the best sale on the street since 2024 (\u00a3163,000)",
+   "condition not stated in the listing: confirm at the viewing",
+   "profit is over 60% of the price: too good to be true until checked",
+   "would be tier 2 on the numbers; held at tier 4 until the value is checked"
+  ],
+  "street_sales": [
+   [
+    "100 Fixture Dapple Row",
+    "2026-05",
+    163000
+   ],
+   [
+    "101 Fixture Dapple Row",
+    "2026-02",
+    147500
+   ],
+   [
+    "102 Fixture Dapple Row",
+    "2025-01",
+    150000
+   ],
+   [
+    "103 Fixture Dapple Row",
+    "2024-11",
+    144000
+   ]
+  ],
+  "comps": "32 similar-size semi-detached sales in ZZ3 3 since 2024"
+ },
+ {
+  "a": "4 Fixture Ember Row, ZZ4 4ZZ",
+  "tier": 4,
+  "price": 115000,
+  "price_kind": "asking",
+  "fa": 77,
+  "type": "S",
+  "band": null,
+  "worth_now": 195000.0,
+  "worth_note": "middle of 167 similar-size semi-detached sales in ZZ4 4 since 2024",
+  "plays": [
+   {
+    "name": "Refurbish and sell",
+    "value": 235000.0,
+    "value_note": "done up: top quarter of 167 similar-size semi-detached sales in ZZ4 4 since 2024",
+    "months": 12,
+    "numbers": {
+     "price": 115000,
+     "stamp_duty": 5750,
+     "legal": 3000,
+     "works": 15400,
+     "finance": 0,
+     "selling": 4706,
+     "all_in": 143856
+    },
+    "profit": 91000.0,
+    "max_price": 164000.0,
+    "break_even": 201000.0,
+    "tested": "back-tested (London 2016-21)",
+    "profit_at_max": 39000.0
+   }
+  ],
+  "best": "Refurbish and sell",
+  "best_profit": 91000.0,
+  "conservation": false,
+  "listed": "",
+  "a4_ext": false,
+  "url": "https://listings.example.test/house/4",
+  "checks": [
+   "listing says it needs work: the refurbishment uplift applies",
+   "no sales on this street since 2024: the value comes from the wider area only",
+   "profit is over 60% of the price: too good to be true until checked",
+   "would be tier 1 on the numbers; held at tier 4 until the value is checked"
+  ],
+  "street_sales": [],
+  "comps": "167 similar-size semi-detached sales in ZZ4 4 since 2024"
+ },
+ {
+  "a": "5 Fixture Fennel Row, ZZ5 5ZZ",
+  "tier": 4,
+  "price": 110000,
+  "price_kind": "asking",
+  "fa": 88,
+  "type": "T",
+  "band": null,
+  "worth_now": 164000.0,
+  "worth_note": "middle of 104 similar-size terraced sales in ZZ5 5 since 2024",
+  "plays": [
+   {
+    "name": "Refurbish and sell",
+    "value": 185000.0,
+    "value_note": "done up: top quarter of 104 similar-size terraced sales in ZZ5 5 since 2024",
+    "months": 12,
+    "numbers": {
+     "price": 110000,
+     "stamp_duty": 5500,
+     "legal": 3000,
+     "works": 17600,
+     "finance": 0,
+     "selling": 3700,
+     "all_in": 139800
+    },
+    "profit": 45000.0,
+    "max_price": 124000.0,
+    "break_even": 153000.0,
+    "tested": "back-tested (London 2016-21)",
+    "profit_at_max": 30000.0
+   }
+  ],
+  "best": "Refurbish and sell",
+  "best_profit": 45000.0,
+  "conservation": false,
+  "listed": "",
+  "a4_ext": false,
+  "url": "https://listings.example.test/house/5",
+  "checks": [
+   "listing says it needs work: the refurbishment uplift applies",
+   "no sales on this street since 2024: the value comes from the wider area only",
+   "would be tier 2 on the numbers; held at tier 4 until the value is checked"
+  ],
+  "street_sales": [],
+  "comps": "104 similar-size terraced sales in ZZ5 5 since 2024"
+ },
+ {
+  "a": "6 Fixture Gorse Row, ZZ6 6ZZ",
+  "tier": 4,
+  "price": 170000,
+  "price_kind": "asking",
+  "fa": 91,
+  "type": "S",
+  "band": null,
+  "worth_now": 248000.0,
+  "worth_note": "middle of 143 similar-size semi-detached sales in ZZ6 6 since 2024",
+  "plays": [
+   {
+    "name": "Refurbish and sell",
+    "value": 253000.0,
+    "value_note": "done up: top quarter of 143 similar-size semi-detached sales in ZZ6 6 since 2024 (capped, see checks)",
+    "months": 12,
+    "numbers": {
+     "price": 170000,
+     "stamp_duty": 9400,
+     "legal": 3000,
+     "works": 18200,
+     "finance": 0,
+     "selling": 5060,
+     "all_in": 205660
+    },
+    "profit": 47000.0,
+    "max_price": 175000.0,
+    "break_even": 214000.0,
+    "tested": "back-tested (London 2016-21)",
+    "profit_at_max": 42000.0
+   }
+  ],
+  "best": "Refurbish and sell",
+  "best_profit": 47000.0,
+  "conservation": false,
+  "listed": "",
+  "a4_ext": false,
+  "url": "https://listings.example.test/house/6",
+  "checks": [
+   "done-up value capped at 10% above the best semi-detached sale on the street (\u00a3230,000)",
+   "listing says it needs work: the refurbishment uplift applies",
+   "would be tier 2 on the numbers; held at tier 4 until the value is checked"
+  ],
+  "street_sales": [
+   [
+    "100 Fixture Gorse Row",
+    "2025-12",
+    182500
+   ],
+   [
+    "101 Fixture Gorse Row",
+    "2025-08",
+    230000
+   ],
+   [
+    "102 Fixture Gorse Row",
+    "2024-05",
+    180000
+   ]
+  ],
+  "comps": "143 similar-size semi-detached sales in ZZ6 6 since 2024"
+ },
+ {
+  "a": "7 Fixture Hazel Row, ZZ7 7ZZ",
+  "tier": 4,
+  "price": 99950,
+  "price_kind": "asking",
+  "fa": 89,
+  "type": "S",
+  "band": null,
+  "worth_now": 179000.0,
+  "worth_note": "middle of 108 similar-size semi-detached sales in ZZ7 7 since 2024",
+  "plays": [
+   {
+    "name": "Refurbish and sell",
+    "value": 179000.0,
+    "value_note": "done up: top quarter of 108 similar-size semi-detached sales in ZZ7 7 since 2024 (capped, see checks)",
+    "months": 12,
+    "numbers": {
+     "price": 99950,
+     "stamp_duty": 4998,
+     "legal": 3000,
+     "works": 31150,
+     "finance": 0,
+     "selling": 3575,
+     "all_in": 142672
+    },
+    "profit": 36000.0,
+    "max_price": 106000.0,
+    "break_even": 134000.0,
+    "tested": "back-tested (London 2016-21)",
+    "profit_at_max": 30000.0
+   }
+  ],
+  "best": "Refurbish and sell",
+  "best_profit": 36000.0,
+  "conservation": false,
+  "listed": "",
+  "a4_ext": false,
+  "url": "https://listings.example.test/house/7",
+  "checks": [
+   "done-up value capped at 25% above the best sale on the street since 2024 (\u00a3143,000)",
+   "listing says it needs work: the refurbishment uplift applies",
+   "would be tier 2 on the numbers; held at tier 4 until the value is checked"
+  ],
+  "street_sales": [
+   [
+    "100 Fixture Hazel Row",
+    "2026-02",
+    53000
+   ],
+   [
+    "101 Fixture Hazel Row",
+    "2026-02",
+    143000
+   ],
+   [
+    "102 Fixture Hazel Row",
+    "2025-10",
+    132500
+   ],
+   [
+    "103 Fixture Hazel Row",
+    "2024-04",
+    110000
+   ]
+  ],
+  "comps": "108 similar-size semi-detached sales in ZZ7 7 since 2024"
+ },
+ {
+  "a": "8 Fixture Indigo Row, ZZ8 8ZZ",
+  "tier": 4,
+  "price": 190000,
+  "price_kind": "asking",
+  "fa": 125,
+  "type": "D",
+  "band": null,
+  "worth_now": 362000.0,
+  "worth_note": "middle of 20 similar-size detached sales in ZZ8 8 since 2024",
+  "plays": [
+   {
+    "name": "Refurbish and sell",
+    "value": 400000.0,
+    "value_note": "done up: top quarter of 20 similar-size detached sales in ZZ8 8 since 2024",
+    "months": 12,
+    "numbers": {
+     "price": 190000,
+     "stamp_duty": 10800,
+     "legal": 3000,
+     "works": 56160,
+     "finance": 0,
+     "selling": 8006,
+     "all_in": 267966
+    },
+    "profit": 132000.0,
+    "max_price": 251000.0,
+    "break_even": 310000.0,
+    "tested": "back-tested (London 2016-21)",
+    "profit_at_max": 66000.0
+   }
+  ],
+  "best": "Refurbish and sell",
+  "best_profit": 132000.0,
+  "conservation": false,
+  "listed": "",
+  "a4_ext": false,
+  "url": "https://listings.example.test/house/8",
+  "checks": [
+   "listing says it needs work: the refurbishment uplift applies",
+   "the listing gives no house number, so size is the agent's figure and the house's own records are not checked",
+   "profit is over 60% of the price: too good to be true until checked",
+   "would be tier 2 on the numbers; held at tier 4 until the value is checked"
+  ],
+  "street_sales": [
+   [
+    "100 Fixture Juniper Row",
+    "2026-08",
+    195000
+   ],
+   [
+    "101 Fixture Juniper Row",
+    "2026-07",
+    235000
+   ],
+   [
+    "102 Fixture Juniper Row",
+    "2026-03",
+    246000
+   ],
+   [
+    "103 Fixture Juniper Row",
+    "2026-01",
+    195000
+   ]
+  ],
+  "comps": "20 similar-size detached sales in ZZ8 8 since 2024"
+ },
+ {
+  "a": "9 Fixture Kestrel Row, ZZ9 9ZZ",
+  "tier": 2,
+  "price": 177000.0,
+  "price_kind": "its value today",
+  "fa": 94,
+  "type": "S",
+  "band": null,
+  "worth_now": 177000.0,
+  "worth_note": "our valuation of this house (same figure as below)",
+  "plays": [
+   {
+    "name": "Refurbish and sell",
+    "value": 265000.0,
+    "value_note": "done up: top quarter of 9 semi-detached sales on this street since 2024",
+    "months": 12,
+    "numbers": {
+     "price": 177000,
+     "stamp_duty": 9890,
+     "legal": 3000,
+     "works": 18800,
+     "finance": 0,
+     "selling": 5302,
+     "all_in": 213992
+    },
+    "profit": 51000.0,
+    "max_price": 183000.0,
+    "break_even": 224000.0,
+    "tested": "back-tested (London 2016-21)",
+    "profit_at_max": 45000.0
+   }
+  ],
+  "best": "Refurbish and sell",
+  "best_profit": 51000.0,
+  "conservation": false,
+  "listed": "",
+  "a4_ext": false,
+  "url": null,
+  "checks": [],
+  "street_sales": [
+   [
+    "100 Fixture Kestrel Row",
+    "2026-05",
+    245000
+   ],
+   [
+    "101 Fixture Kestrel Row",
+    "2025-12",
+    282000
+   ],
+   [
+    "102 Fixture Kestrel Row",
+    "2025-10",
+    365000
+   ],
+   [
+    "103 Fixture Kestrel Row",
+    "2025-10",
+    225000
+   ]
+  ],
+  "comps": "9 semi-detached sales on this street since 2024"
+ },
+ {
+  "a": "10 Fixture Larch Row, ZZ1 1ZZ",
+  "tier": 4,
+  "price": 169000.0,
+  "price_kind": "its value today",
+  "fa": 59,
+  "type": "S",
+  "band": null,
+  "worth_now": 169000.0,
+  "worth_note": "our valuation of this house (same figure as below)",
+  "plays": [
+   {
+    "name": "Refurbish and sell",
+    "value": 235000.0,
+    "value_note": "done up: top quarter of 8 semi-detached sales on this street since 2024",
+    "months": 12,
+    "numbers": {
+     "price": 169000,
+     "stamp_duty": 9330,
+     "legal": 3000,
+     "works": 11800,
+     "finance": 0,
+     "selling": 4700,
+     "all_in": 197830
+    },
+    "profit": 37000.0,
+    "max_price": 167000.0,
+    "break_even": 204000.0,
+    "tested": "back-tested (London 2016-21)",
+    "profit_at_max": 39000.0
+   }
+  ],
+  "best": "Refurbish and sell",
+  "best_profit": 37000.0,
+  "conservation": false,
+  "listed": "",
+  "a4_ext": false,
+  "url": null,
+  "checks": [],
+  "street_sales": [
+   [
+    "100 Fixture Larch Row",
+    "2026-08",
+    330000
+   ],
+   [
+    "101 Fixture Larch Row",
+    "2026-05",
+    235000
+   ],
+   [
+    "102 Fixture Larch Row",
+    "2024-12",
+    325000
+   ],
+   [
+    "103 Fixture Larch Row",
+    "2024-11",
+    220000
+   ]
+  ],
+  "comps": "8 semi-detached sales on this street since 2024"
+ },
+ {
+  "a": "11 Fixture Marram Row, ZZ2 2ZZ",
+  "tier": 4,
+  "price": 137000.0,
+  "price_kind": "its value today",
+  "fa": 73,
+  "type": "S",
+  "band": null,
+  "worth_now": 137000.0,
+  "worth_note": "our valuation of this house (same figure as below)",
+  "plays": [
+   {
+    "name": "Refurbish and sell",
+    "value": 191000.0,
+    "value_note": "done up: top quarter of 8 semi-detached sales on this street since 2024",
+    "months": 12,
+    "numbers": {
+     "price": 137000,
+     "stamp_duty": 7090,
+     "legal": 3000,
+     "works": 14600,
+     "finance": 0,
+     "selling": 3818,
+     "all_in": 165508
+    },
+    "profit": 25000.0,
+    "max_price": 131000.0,
+    "break_even": 161000.0,
+    "tested": "back-tested (London 2016-21)",
+    "profit_at_max": 32000.0
+   }
+  ],
+  "best": "Refurbish and sell",
+  "best_profit": 25000.0,
+  "conservation": false,
+  "listed": "",
+  "a4_ext": false,
+  "url": null,
+  "checks": [],
+  "street_sales": [
+   [
+    "100 Fixture Marram Row",
+    "2025-11",
+    170000
+   ],
+   [
+    "101 Fixture Marram Row",
+    "2025-10",
+    156000
+   ],
+   [
+    "102 Fixture Marram Row",
+    "2025-09",
+    165000
+   ],
+   [
+    "103 Fixture Marram Row",
+    "2025-07",
+    270000
+   ]
+  ],
+  "comps": "8 semi-detached sales on this street since 2024"
+ },
+ {
+  "a": "12 Fixture Nettle Row, ZZ3 3ZZ",
+  "tier": 4,
+  "price": 164000.0,
+  "price_kind": "its value today",
+  "fa": 69,
+  "type": "S",
+  "band": null,
+  "worth_now": 164000.0,
+  "worth_note": "our valuation of this house (same figure as below)",
+  "plays": [
+   {
+    "name": "Refurbish and sell",
+    "value": 220000.0,
+    "value_note": "done up: top quarter of 6 semi-detached sales on this street since 2024",
+    "months": 12,
+    "numbers": {
+     "price": 164000,
+     "stamp_duty": 8980,
+     "legal": 3000,
+     "works": 13800,
+     "finance": 0,
+     "selling": 4400,
+     "all_in": 194180
+    },
+    "profit": 26000.0,
+    "max_price": 154000.0,
+    "break_even": 188000.0,
+    "tested": "back-tested (London 2016-21)",
+    "profit_at_max": 37000.0
+   }
+  ],
+  "best": "Refurbish and sell",
+  "best_profit": 26000.0,
+  "conservation": false,
+  "listed": "",
+  "a4_ext": false,
+  "url": null,
+  "checks": [],
+  "street_sales": [
+   [
+    "100 Fixture Nettle Row",
+    "2026-07",
+    225000
+   ],
+   [
+    "101 Fixture Nettle Row",
+    "2026-05",
+    180000
+   ],
+   [
+    "102 Fixture Nettle Row",
+    "2026-01",
+    227500
+   ],
+   [
+    "103 Fixture Nettle Row",
+    "2025-10",
+    220000
+   ]
+  ],
+  "comps": "6 semi-detached sales on this street since 2024"
+ },
+ {
+  "a": "13 Fixture Osier Row, ZZ4 4ZZ",
+  "tier": 5,
+  "price": 240000.0,
+  "price_kind": "its value today",
+  "fa": 76,
+  "type": "S",
+  "band": null,
+  "worth_now": 240000.0,
+  "worth_note": "our valuation of this house (same figure as below)",
+  "plays": [
+   {
+    "name": "Refurbish and sell",
+    "value": 315000.0,
+    "value_note": "done up: top quarter of 8 semi-detached sales on this street since 2024",
+    "months": 12,
+    "numbers": {
+     "price": 240000,
+     "stamp_duty": 14300,
+     "legal": 3600,
+     "works": 15200,
+     "finance": 0,
+     "selling": 6309,
+     "all_in": 279409
+    },
+    "profit": 36000.0,
+    "max_price": 225000.0,
+    "break_even": 273000.0,
+    "tested": "back-tested (London 2016-21)",
+    "profit_at_max": 52000.0
+   }
+  ],
+  "best": "Refurbish and sell",
+  "best_profit": 36000.0,
+  "conservation": false,
+  "listed": "",
+  "a4_ext": false,
+  "url": null,
+  "checks": [],
+  "street_sales": [
+   [
+    "100 Fixture Osier Row",
+    "2026-01",
+    227500
+   ],
+   [
+    "101 Fixture Osier Row",
+    "2025-11",
+    278000
+   ],
+   [
+    "102 Fixture Osier Row",
+    "2025-02",
+    290000
+   ],
+   [
+    "103 Fixture Osier Row",
+    "2025-02",
+    303000
+   ]
+  ],
+  "comps": "8 semi-detached sales on this street since 2024"
+ },
+ {
+  "a": "14 Fixture Pipit Row, ZZ5 5ZZ",
+  "tier": 5,
+  "price": 202000.0,
+  "price_kind": "its value today",
+  "fa": 87,
+  "type": "S",
+  "band": null,
+  "worth_now": 202000.0,
+  "worth_note": "our valuation of this house (same figure as below)",
+  "plays": [
+   {
+    "name": "Refurbish and sell",
+    "value": 260000,
+    "value_note": "done up: top quarter of 8 semi-detached sales on this street since 2024 (capped, see checks)",
+    "months": 12,
+    "numbers": {
+     "price": 202000,
+     "stamp_duty": 11640,
+     "legal": 3030,
+     "works": 17400,
+     "finance": 0,
+     "selling": 5200,
+     "all_in": 239270
+    },
+    "profit": 21000,
+    "max_price": 181000.0,
+    "break_even": 221000.0,
+    "tested": "back-tested (London 2016-21)",
+    "profit_at_max": 43000
+   }
+  ],
+  "best": "Refurbish and sell",
+  "best_profit": 21000,
+  "conservation": false,
+  "listed": "",
+  "a4_ext": false,
+  "url": null,
+  "checks": [
+   "done-up value capped at the top 5% of semi-detached sales in ZZ5 5 since 2024 (\u00a3260,000)"
+  ],
+  "street_sales": [
+   [
+    "100 Fixture Quill Row",
+    "2025-12",
+    210000
+   ],
+   [
+    "101 Fixture Quill Row",
+    "2025-05",
+    249999
+   ],
+   [
+    "102 Fixture Quill Row",
+    "2025-03",
+    235000
+   ],
+   [
+    "103 Fixture Quill Row",
+    "2025-02",
+    153000
+   ]
+  ],
+  "comps": "8 semi-detached sales on this street since 2024"
+ },
+ {
+  "a": "15 Fixture Rowan Row, ZZ6 6ZZ",
+  "tier": 5,
+  "price": 199000.0,
+  "price_kind": "its value today",
+  "fa": 69,
+  "type": "S",
+  "band": null,
+  "worth_now": 199000.0,
+  "worth_note": "our valuation of this house (same figure as below)",
+  "plays": [
+   {
+    "name": "Refurbish and sell",
+    "value": 250000.0,
+    "value_note": "done up: top quarter of 7 semi-detached sales on this street since 2024",
+    "months": 12,
+    "numbers": {
+     "price": 199000,
+     "stamp_duty": 11430,
+     "legal": 3000,
+     "works": 13800,
+     "finance": 0,
+     "selling": 4997,
+     "all_in": 232227
+    },
+    "profit": 18000.0,
+    "max_price": 177000.0,
+    "break_even": 215000.0,
+    "tested": "back-tested (London 2016-21)",
+    "profit_at_max": 41000.0
+   }
+  ],
+  "best": "Refurbish and sell",
+  "best_profit": 18000.0,
+  "conservation": false,
+  "listed": "",
+  "a4_ext": false,
+  "url": null,
+  "checks": [],
+  "street_sales": [
+   [
+    "100 Fixture Rowan Row",
+    "2026-06",
+    207500
+   ],
+   [
+    "101 Fixture Rowan Row",
+    "2025-09",
+    272000
+   ],
+   [
+    "102 Fixture Rowan Row",
+    "2025-03",
+    190000
+   ],
+   [
+    "103 Fixture Rowan Row",
+    "2025-03",
+    249950
+   ]
+  ],
+  "comps": "7 semi-detached sales on this street since 2024"
+ },
+ {
+  "a": "16 Fixture Sorrel Row, ZZ7 7ZZ",
+  "tier": 5,
+  "price": 205000.0,
+  "price_kind": "its value today",
+  "fa": 83,
+  "type": "S",
+  "band": null,
+  "worth_now": 205000.0,
+  "worth_note": "our valuation of this house (same figure as below)",
+  "plays": [
+   {
+    "name": "Refurbish and sell",
+    "value": 273000.0,
+    "value_note": "done up: top quarter of 8 semi-detached sales on this street since 2024",
+    "months": 12,
+    "numbers": {
+     "price": 205000,
+     "stamp_duty": 11850,
+     "legal": 3075,
+     "works": 29050,
+     "finance": 0,
+     "selling": 5454,
+     "all_in": 254429
+    },
+    "profit": 18000.0,
+    "max_price": 180000.0,
+    "break_even": 222000.0,
+    "tested": "back-tested (London 2016-21)",
+    "profit_at_max": 45000.0
+   }
+  ],
+  "best": "Refurbish and sell",
+  "best_profit": 18000.0,
+  "conservation": false,
+  "listed": "",
+  "a4_ext": false,
+  "url": null,
+  "checks": [],
+  "street_sales": [
+   [
+    "100 Fixture Sorrel Row",
+    "2026-09",
+    250000
+   ],
+   [
+    "101 Fixture Sorrel Row",
+    "2026-03",
+    205000
+   ],
+   [
+    "102 Fixture Sorrel Row",
+    "2025-12",
+    190000
+   ],
+   [
+    "103 Fixture Sorrel Row",
+    "2025-08",
+    169000
+   ]
+  ],
+  "comps": "8 semi-detached sales on this street since 2024"
+ },
+ {
+  "a": "17 Fixture Teasel Row, ZZ8 8ZZ",
+  "tier": 5,
+  "price": 169000.0,
+  "price_kind": "its value today",
+  "fa": 69,
+  "type": "S",
+  "band": null,
+  "worth_now": 169000.0,
+  "worth_note": "our valuation of this house (same figure as below)",
+  "plays": [
+   {
+    "name": "Refurbish and sell",
+    "value": 224000.0,
+    "value_note": "done up: top quarter of 5 semi-detached sales on this street since 2024",
+    "months": 12,
+    "numbers": {
+     "price": 169000,
+     "stamp_duty": 9330,
+     "legal": 3000,
+     "works": 24150,
+     "finance": 0,
+     "selling": 4479,
+     "all_in": 209959
+    },
+    "profit": 14000.0,
+    "max_price": 147000.0,
+    "break_even": 182000.0,
+    "tested": "back-tested (London 2016-21)",
+    "profit_at_max": 38000.0
+   }
+  ],
+  "best": "Refurbish and sell",
+  "best_profit": 14000.0,
+  "conservation": false,
+  "listed": "",
+  "a4_ext": false,
+  "url": null,
+  "checks": [],
+  "street_sales": [
+   [
+    "100 Fixture Teasel Row",
+    "2025-01",
+    185000
+   ],
+   [
+    "101 Fixture Teasel Row",
+    "2024-12",
+    207500
+   ],
+   [
+    "102 Fixture Teasel Row",
+    "2024-08",
+    209350
+   ],
+   [
+    "103 Fixture Teasel Row",
+    "2024-07",
+    190000
+   ]
+  ],
+  "comps": "5 semi-detached sales on this street since 2024"
+ },
+ {
+  "a": "18 Fixture Umber Row, ZZ9 9ZZ",
+  "tier": 6,
+  "price": 188000.0,
+  "price_kind": "its value today",
+  "fa": 85,
+  "type": "S",
+  "band": null,
+  "worth_now": 188000.0,
+  "worth_note": "our valuation of this house (same figure as below)",
+  "plays": [
+   {
+    "name": "Refurbish and sell",
+    "value": 236000.0,
+    "value_note": "done up: top quarter of 10 semi-detached sales on this street since 2024",
+    "months": 12,
+    "numbers": {
+     "price": 188000,
+     "stamp_duty": 10660,
+     "legal": 3000,
+     "works": 17000,
+     "finance": 0,
+     "selling": 4727,
+     "all_in": 223387
+    },
+    "profit": 13000.0,
+    "max_price": 163000.0,
+    "break_even": 200000.0,
+    "tested": "back-tested (London 2016-21)",
+    "profit_at_max": 39000.0
+   }
+  ],
+  "best": "Refurbish and sell",
+  "best_profit": 13000.0,
+  "conservation": false,
+  "listed": "",
+  "a4_ext": false,
+  "url": null,
+  "checks": [],
+  "street_sales": [
+   [
+    "100 Fixture Umber Row",
+    "2025-11",
+    172500
+   ],
+   [
+    "101 Fixture Umber Row",
+    "2025-11",
+    170000
+   ],
+   [
+    "102 Fixture Umber Row",
+    "2025-11",
+    170000
+   ],
+   [
+    "103 Fixture Umber Row",
+    "2025-09",
+    160000
+   ]
+  ],
+  "comps": "10 semi-detached sales on this street since 2024"
+ }
+]

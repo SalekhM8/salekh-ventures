@@ -18,11 +18,32 @@ import { keepNotesMonths } from "./outreach/calls.js";
 import { breakerToday } from "./outreach/enquiries.js";
 import { apiKeyEnvName } from "./seed.js";
 import { createRunnerServer } from "./server.js";
+import { clientProfileProblems, profileFromEnv, propertyModeFromEnv, type PropertyMode, type TenantProfile } from "./profile.js";
+import { clientMailboxFromEnv } from "./property/connect.js";
 
 const env = process.env;
 
 // Nothing that goes wrong with one web page, one mailbox call or one run may stop the whole server.
 installProcessGuard(process);
+
+// Which kind of tenant this is, and whether the Property room may send. Read strictly: a value that is not one of
+// those allowed stops the start. A client's service must hold nothing of the owner's, and must be told who is signed in.
+let profile: TenantProfile;
+let propertyMode: PropertyMode;
+try {
+  profile = profileFromEnv(env);
+  propertyMode = propertyModeFromEnv(env);
+  if (env.WH_REQUIRE_MEMBER !== undefined && env.WH_REQUIRE_MEMBER !== "1") throw new Error("WH_REQUIRE_MEMBER must be 1, or not set");
+  if (profile === "property-client") {
+    const problems = clientProfileProblems(env);
+    if (problems.length > 0) throw new Error(`this is a client's service (WH_TENANT_PROFILE=property-client): ${problems.join("; ")}`);
+  }
+} catch (err) {
+  // Names of variables only: never a value.
+  console.error(`NOT STARTED: ${err instanceof Error ? err.message : "the environment is not valid"}`);
+  process.exit(1);
+}
+const requireMember = env.WH_REQUIRE_MEMBER === "1";
 
 // The database setup, when this process is asked to do it itself (WH_BOOTSTRAP=1). The image does it in a
 // separate process first (start.js), which is the safer way: this one then never has the owner's URL at all.
@@ -73,6 +94,7 @@ function buildRuntime() {
     console.log("API routes not started: WH_TENANT_ID is not a uuid. Health check only.");
     return null;
   }
+  if (profile === "property-client") return buildClientRuntime();
   const rate = env.WH_USD_TO_GBP === undefined ? PLACEHOLDER_USD_TO_GBP : Number(env.WH_USD_TO_GBP);
   if (!Number.isFinite(rate) || rate <= 0) throw new Error("WH_USD_TO_GBP must be a positive number");
   if (env.WH_USD_TO_GBP === undefined) console.log(`Using the placeholder rate of ${PLACEHOLDER_USD_TO_GBP} pounds to the dollar. Set WH_USD_TO_GBP.`);
@@ -138,9 +160,37 @@ function buildRuntime() {
   return { runtime, scheduler, watcher };
 }
 
+/**
+ * A client's service: one Property room and nothing else. No agent, no model, no outreach, none of the owner's
+ * connectors: none of them is built, whatever the environment holds (and the check above has already refused to
+ * start if it holds any of the owner's variables). In dry run not even the client's own mailbox is built.
+ */
+function buildClientRuntime() {
+  if (role === "standby") console.log("WH_ROLE=standby: this runner writes no summary and sends nothing.");
+  const client = clientMailboxFromEnv(env, propertyMode);
+  console.log(propertyMode === "live"
+    ? (client.mailbox
+      ? "property: LIVE. The client's mailbox is connected: an approved email to an estate agent is sent from it."
+      : `property: LIVE, but the client's mailbox is not connected (${client.why}). Approved emails wait; nothing is sent.`)
+    : "property: DRY RUN. Nothing can be sent or posted: a yes is recorded and that is all. No mailbox is built.");
+  console.log("post and title providers: none. Letters are drafted and approved, never posted; titles are bought by hand.");
+  const gatewayDb = createDb(urls.gateway as string);
+  const runtime = createRuntime({
+    gatewayDb, uiDb: createDb(urls.ui as string, 4), agentDb: createDb(urls.agent as string, 4),
+    role, tenantId: env.WH_TENANT_ID as string,
+    whRoot: env.WH_ROOT ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.."),
+    driver: null, model: null, reach: null, companiesHouse: null, places: null, directReader: null, mailbox: null, ownerMailbox: null,
+    apiKeyFor: () => undefined, usdToGbp: 1,
+    property: { mode: propertyMode, mailbox: client.mailbox, post: null, title: null },
+  });
+  // The one thing on a schedule here: the weekly summary, Fridays at 08:00 in the tenant's time zone.
+  const scheduler = createScheduler({ db: gatewayDb, tenantId: env.WH_TENANT_ID as string, startRun: (roomId) => runtime.runScheduled(roomId) });
+  return { runtime, scheduler, watcher: null };
+}
+
 const built = buildRuntime();
 const runtime = built?.runtime ?? null;
-const server = runtime ? createRunnerServer({ runtime, token: env.WH_API_TOKEN as string, trustProxy: env.WH_TRUST_PROXY === "1" }) : createRunnerServer();
+const server = runtime ? createRunnerServer({ runtime, token: env.WH_API_TOKEN as string, trustProxy: env.WH_TRUST_PROXY === "1", requireMember }) : createRunnerServer();
 
 server.listen(port, host, () => {
   console.log(`white-house-runner listening on ${host}:${port}${runtime ? " (API v1 on)" : ""}`);
@@ -149,7 +199,7 @@ server.listen(port, host, () => {
   // Can mail leave this server, and can the mailbox be read from it? One line each, with the error code and nothing else.
   // Then, if asked, enquiries that never reached the mail server are put back in the queue. Both before anything is sent.
   built?.scheduler.start(60_000);
-  built?.watcher.start(60 * 60_000);
+  built?.watcher?.start(60 * 60_000);
   if (runtime) {
     void (async () => {
       // A run left "running" by a process that is gone would leave its room stuck for good. Each is closed as failed, and a
@@ -159,6 +209,8 @@ server.listen(port, host, () => {
       for (const room of cut.restart) {
         setTimeout(() => void runtime.startRun(room, {}).then((r) => console.log(`run cut off by the restart, started again: ${room.replace(/[^a-z0-9:-]/gi, "")} (${r.status})`), () => undefined), 30_000);
       }
+      // A client's service has no outreach: no enquiries to send, no replies to look for, no notes or prospects to clear.
+      if (profile !== "house") return;
       // The owner's switch: lift a stop on sending for one day, once.
       if (env.WH_CLEAR_STOP) {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(env.WH_CLEAR_STOP)) console.error("WH_CLEAR_STOP must be a date written YYYY-MM-DD. Nothing was lifted.");

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { access } from "node:fs/promises";
 import path from "node:path";
@@ -5,7 +6,15 @@ import { DEPARTMENTS, type DepartmentDef } from "./agents/departments.js";
 import type { AgentDriver, DriverResult } from "./agents/driver.js";
 import { prepareSession, type ToolCallLog } from "./agents/session.js";
 import type { MetricRow, ToolBackend } from "./agents/tools.js";
-import { actionTypes as defaultActionTypes, createActionTypeRegistry, followupAction, type ActionType, type ActionTypeRegistry } from "./control/action-types.js";
+import { actionTypes as defaultActionTypes, buyTitleAction, createActionTypeRegistry, followupAction, propertyActions, type ActionType, type ActionTypeRegistry } from "./control/action-types.js";
+import { createDryRunConnector } from "./control/connectors/dry.js";
+import type { PostProvider } from "./control/connectors/post.js";
+import { createTitleConnector, type TitleProvider } from "./control/connectors/title.js";
+import { getMember, type Member } from "./control/members.js";
+import { DEPARTMENT as PROPERTY_DEPARTMENT, type PropertyMode } from "./property/common.js";
+import { createPostConnector } from "./property/letters.js";
+import { createAgentMailConnector } from "./property/messages.js";
+import { createProperty, type Property } from "./property/room.js";
 import { engageKillSwitch, readCurrent, readRung, resumeKillSwitch } from "./control/config.js";
 import { createInstructions, type InstructionView, type OutreachFloor } from "./chief/instructions.js";
 import type { Connector } from "./control/connectors/connector.js";
@@ -87,6 +96,12 @@ export interface RuntimeOptions {
    * only by the follow-up connector. null: not connected, so follow-ups are drafted and approved but never sent.
    */
   ownerMailbox?: Mailbox | null;
+  /**
+   * The Property room, on a client's tenant. `mode` is "dry_run" unless it is given as "live": in dry run nothing
+   * here can send, and whatever mailbox or provider is passed is not kept. `mailbox` is the CLIENT's own mailbox,
+   * for emails to estate agents. `post` and `title` are outside services for which only an interface exists so far.
+   */
+  property?: { mode?: PropertyMode; mailbox?: Mailbox | null; post?: PostProvider | null; title?: TitleProvider | null };
 }
 
 export type RoomState = "idle" | "working" | "waiting" | "done" | "failed" | "handoff";
@@ -118,6 +133,14 @@ export type Answer<T> = ({ status: 200 | 202 } & T) | { status: 404 } | { status
 
 export interface Runtime {
   gateway: Gateway;
+  /** An active member of this tenant with this id, or null. Another tenant's member is simply not found. */
+  memberOf(memberId: unknown): Promise<Member | null>;
+  /** Do `work` as this member: every answer, decision and change made inside it is recorded in their name. */
+  actingAs<T>(memberId: string, work: () => Promise<T>): Promise<T>;
+  /** What the scheduler calls for a room that is due: its run, or for a Property room its weekly summary. */
+  runScheduled(roomId: string): Promise<{ status: number; reason?: string; runId?: string }>;
+  /** The Property room (a client's houses). Every call answers 404 on a tenant that has none. */
+  property: Property;
   house(): Promise<House>;
   getOutput(id: string): Promise<Answer<{ output: { id: string; roomId: string; runId: string | null; at: string; title: string; body: string } }>>;
   scoreOutput(id: string, body: unknown): Promise<Answer<{ ok: true }>>;
@@ -234,10 +257,20 @@ export function createRuntime(options: RuntimeOptions): Runtime {
   const clock = options.now ?? (() => new Date());
   const given = options.actionTypes ?? defaultActionTypes;
   // The follow-up email is always on the list: the runtime holds its connector.
-  const actionTypes: ActionTypeRegistry = given.get(followupAction.name)
+  // Likewise the Property room's three actions: the runtime holds their connectors (in dry run, connectors that refuse).
+  const missing = [followupAction, ...propertyActions].filter((t) => !given.get(t.name));
+  const actionTypes: ActionTypeRegistry = missing.length === 0
     ? given
-    : createActionTypeRegistry([...given.names().map((n) => given.get(n) as ActionType), followupAction]);
+    : createActionTypeRegistry([...given.names().map((n) => given.get(n) as ActionType), ...missing]);
   const standby = options.role === "standby";
+  // DRY RUN IS THE DEFAULT. Only an explicit "live" (and never a standby) keeps a mailbox or a provider for the
+  // Property room. In dry run the three connectors are built with nothing behind them and refuse if ever called.
+  const propertyMode: PropertyMode = options.property?.mode === "live" && !standby ? "live" : "dry_run";
+  const propertyLive = propertyMode === "live";
+  const propertyMailbox = propertyLive ? (options.property?.mailbox ?? null) : null;
+  const propertyPost = propertyLive ? (options.property?.post ?? null) : null;
+  /** Who is signed in for the call in hand, when the server was told (WH_REQUIRE_MEMBER). */
+  const acting = new AsyncLocalStorage<string>();
   let unreachableInARow = 0;
   let mailState: MailCheck | null = null;
   // On a standby the mailbox is not held at all: nothing in this process can send from it or read it.
@@ -257,7 +290,11 @@ export function createRuntime(options: RuntimeOptions): Runtime {
       onSent: () => { unreachableInARow = 0; },
     }),
     // The owner's mailbox, for follow-ups after a call. Only this connector holds it.
-    "owner-mail": createFollowupConnector({ db: gatewayDb, mailbox: ownerMailbox, now: clock }) },
+    "owner-mail": createFollowupConnector({ db: gatewayDb, mailbox: ownerMailbox, now: clock }),
+    // The Property room. Live: the client's mailbox, and the post and title providers behind their interfaces.
+    "property-mail": propertyLive ? createAgentMailConnector({ db: gatewayDb, mailbox: propertyMailbox, now: clock }) : createDryRunConnector("the client's mailbox"),
+    "property-post": propertyLive ? createPostConnector({ db: gatewayDb, post: propertyPost, now: clock }) : createDryRunConnector("the post"),
+    "property-title": propertyLive ? createTitleConnector({ provider: options.property?.title ?? null }) : createDryRunConnector("the title register") },
     now: clock,
   });
   const inFlight = new Map<string, Promise<void>>();
@@ -277,8 +314,13 @@ export function createRuntime(options: RuntimeOptions): Runtime {
     return row ? { businessId: row.business_id, business: row.slug, department, status: row.status } : null;
   }
 
-  /** The owner the API acts as. The UI's server signs Salekh in; the runner records it as the tenant's owner. */
+  /**
+   * Who the API acts as. When the server is told who is signed in (WH_REQUIRE_MEMBER), that member: the server has
+   * already checked they are an active member of this tenant. Otherwise, as before, the tenant's first active owner.
+   */
   async function ownerId(tx: Tx): Promise<string | null> {
+    const signedIn = acting.getStore();
+    if (signedIn) return signedIn;
     const found = await tx.query("select member_id from members where role = 'owner' and status = 'active' order by created_at limit 1");
     return (found.rows[0]?.member_id as string | undefined) ?? null;
   }
@@ -535,6 +577,21 @@ export function createRuntime(options: RuntimeOptions): Runtime {
       if (r.status !== 200) return say("refused", r.reason);
       const st = r.result.status;
       return say(st === "not_sent" ? "rejected" : st === "waiting_for_you" ? "refused" : "approved", r.result.reason);
+    }
+
+    // The Property room's emails and letters: the same code as the card's buttons, so dry run, the client's own
+    // yes and "never on a spent approval" hold whichever route the answer comes by.
+    if (propertyActions.some((t) => t.name === known.approval.action_type)) {
+      const r = await property.decideByApproval(known.approval.action_type, id, decision, typeof payloadHash === "string" ? payloadHash : undefined);
+      changed();
+      // Buying a title has no card and, as yet, nothing to buy from. In dry run it is refused outright.
+      if (!r && (known.approval.action_type !== buyTitleAction.name || !propertyLive)) return say("refused", propertyLive ? "not_found" : "dry_run");
+      if (r) {
+        if (r.status === 404) return { status: 404 };
+        if (r.status !== 200) return say("refused", r.reason);
+        const st = r.result.status;
+        return say(st === "not_sent" ? "rejected" : st === "waiting_for_you" || st === "draft" ? "refused" : "approved", r.result.reason);
+      }
     }
 
     // A test enquiry is not sent the moment it is approved. The answer is recorded by the same code as any
@@ -893,6 +950,17 @@ export function createRuntime(options: RuntimeOptions): Runtime {
   });
   const track = (key: string, work: Promise<void>) => { inFlight.set(key, work.finally(() => inFlight.delete(key))); };
 
+  // ---- the Property room (a client's tenant) -----------------------------------
+  const property = createProperty({
+    db: gatewayDb, uiDb, agentDb, gateway, tenantId, clock, mode: propertyMode, mailbox: propertyMailbox, post: propertyPost,
+    actor: () => gatewayDb.tx(tenantId, async (tx) => getMember(tx, await ownerId(tx))), changed,
+  });
+  const memberOf: Runtime["memberOf"] = async (memberId) => {
+    const member = await gatewayDb.tx(tenantId, (tx) => getMember(tx, memberId));
+    return member && member.active ? member : null;
+  };
+  const actingAs: Runtime["actingAs"] = (memberId, work) => acting.run(memberId, work);
+
   // ---- the Closer: a plan before the next call (never sent to anyone) ----------
   const plans = createPlans({
     db: gatewayDb, tenantId, clock, model: options.model ?? null,
@@ -1205,6 +1273,8 @@ export function createRuntime(options: RuntimeOptions): Runtime {
     });
     if (!looked) return { status: 404 };
     const { room } = looked;
+    // A Property room has no agent: its one run is the weekly summary, written by plain code.
+    if (room.department === PROPERTY_DEPARTMENT) return room.status === "active" ? property.writeWeekly(room.businessId, "api") : { status: 409, reason: "no_agent" };
     if (PIPELINES[room.department]) return startPipeline(roomId, room, looked, now);
     const def = DEPARTMENTS[room.department];
     const hasFiles = def
@@ -1278,9 +1348,16 @@ export function createRuntime(options: RuntimeOptions): Runtime {
     return { status: 202, runId: started.runId };
   }
 
+  const runScheduled: Runtime["runScheduled"] = async (roomId) => {
+    if (standby) return { status: 409, reason: "standby" };
+    const room = await gatewayDb.tx(tenantId, (tx) => findRoom(tx, roomId));
+    if (room?.department === PROPERTY_DEPARTMENT && room.status === "active") return property.writeWeekly(room.businessId, "schedule");
+    return startRunFor(roomId, {}) as Promise<{ status: number; reason?: string; runId?: string }>;
+  };
+
   async function idle(): Promise<void> {
     while (inFlight.size > 0) await Promise.all([...inFlight.values()]);
   }
 
-  return { gateway, house, getOutput, scoreOutput, answerApproval, setKillSwitch, startRun: startRunFor, acknowledge, idle, listApprovals, decideBatch, collectReplies: collect, listSent, listReplies: listRepliesOf, recordCallOutcome, putBack: putBackOf, listCalls: listCallsOf, listFollowups: listFollowupsOf, editFollowup, decideFollowup, requestFollowup, setFollowupRung, listPlans: listPlansOf, requestPlan, ask: instructions.ask, listInstructions, decideInstruction: instructions.decide, closeInterrupted, scoreDue: scoreDueNow, clearStop: (day) => clearStop(gatewayDb, tenantId, day, clock()), redraftCards, sendDue: kickSender, checkMail, requeueUnsent: (since) => requeueUnsent(gatewayDb, tenantId, since, clock()), clearOldNotes: () => clearOldNotes(gatewayDb, tenantId, options.keepNotesMonths ?? DEFAULT_KEEP_NOTES_MONTHS, clock()), purgeOldProspects: () => purgeProspects(gatewayDb, { tenantId }, clock()) };
+  return { memberOf, actingAs, runScheduled, property, gateway, house, getOutput, scoreOutput, answerApproval, setKillSwitch, startRun: startRunFor, acknowledge, idle, listApprovals, decideBatch, collectReplies: collect, listSent, listReplies: listRepliesOf, recordCallOutcome, putBack: putBackOf, listCalls: listCallsOf, listFollowups: listFollowupsOf, editFollowup, decideFollowup, requestFollowup, setFollowupRung, listPlans: listPlansOf, requestPlan, ask: instructions.ask, listInstructions, decideInstruction: instructions.decide, closeInterrupted, scoreDue: scoreDueNow, clearStop: (day) => clearStop(gatewayDb, tenantId, day, clock()), redraftCards, sendDue: kickSender, checkMail, requeueUnsent: (since) => requeueUnsent(gatewayDb, tenantId, since, clock()), clearOldNotes: () => clearOldNotes(gatewayDb, tenantId, options.keepNotesMonths ?? DEFAULT_KEEP_NOTES_MONTHS, clock()), purgeOldProspects: () => purgeProspects(gatewayDb, { tenantId }, clock()) };
 }

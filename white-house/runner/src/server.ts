@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { ControlError } from "./control/errors.js";
 import type { Runtime } from "./runtime.js";
 
 
@@ -13,6 +14,12 @@ export interface ServerOptions {
    * then the first one in that header. false: the address of the connection itself.
    */
   trustProxy?: boolean;
+  /**
+   * WH_REQUIRE_MEMBER=1. true: every /v1 call must also say who is signed in, in the `x-wh-member` header, and that
+   * must be an active member of this runner's tenant; everything the call does is then recorded in that member's
+   * name. false (the default): the header is ignored and the API acts as the tenant's first owner, as before.
+   */
+  requireMember?: boolean;
   now?: () => number;
 }
 
@@ -22,18 +29,20 @@ const FAILED_AUTH_WINDOW_MS = 5 * 60_000;
 const MAX_TRACKED_ADDRESSES = 5000;
 
 const MAX_BODY_BYTES = 64 * 1024;
+/** The list of houses is one file, sent whole. This limit is for that one route and no other. */
+const MAX_IMPORT_BYTES = 1024 * 1024;
 
 function send(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
   res.end(JSON.stringify(body));
 }
 
-async function readJson(req: IncomingMessage): Promise<unknown> {
+async function readJson(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > MAX_BODY_BYTES) throw new Error("body too large");
+    if (size > limit) throw new Error("body too large");
     chunks.push(chunk as Buffer);
   }
   const text = Buffer.concat(chunks).toString("utf8").trim();
@@ -60,11 +69,13 @@ export function createRunnerServer(options: ServerOptions = {}): Server {
   }
 
   async function api(req: IncomingMessage, res: ServerResponse, method: string, parts: string[], rt: Runtime, query: URLSearchParams): Promise<void> {
-    const body = method === "POST" ? await readJson(req).catch(() => undefined) : {};
+    const isImport = method === "POST" && parts.length === 2 && parts[0] === "property" && parts[1] === "import";
+    const body = method === "POST" ? await readJson(req, isImport ? MAX_IMPORT_BYTES : MAX_BODY_BYTES).catch(() => undefined) : {};
     if (body === undefined) return send(res, 400, { reason: "invalid_json" });
     const [a, b, c] = parts.map((p) => decodeURIComponent(p));
     const route = `${method} ${a}${parts.length > 1 ? "/:id" : ""}${c ? `/${c}` : ""}`;
     const fail = (r: { status: number; reason?: string }) => send(res, r.status, r.status === 404 ? { error: "not_found" } : { reason: r.reason });
+    if (a === "property") return propertyApi(res, method, parts.slice(1).map((p) => decodeURIComponent(p)), rt, query, body, fail);
 
     switch (parts.length <= 3 ? route : "") {
       case "GET house":
@@ -167,6 +178,58 @@ export function createRunnerServer(options: ServerOptions = {}): Server {
     }
   }
 
+  /**
+   * The Property room (a client's houses). On a tenant with no Property floor every one of these answers 404.
+   * The routes that carry an email, a letter or a house's detail return personal data on purpose: never cached, never logged.
+   */
+  async function propertyApi(res: ServerResponse, method: string, parts: string[], rt: Runtime, query: URLSearchParams, body: unknown, fail: (r: { status: number; reason?: string }) => void): Promise<void> {
+    const p = rt.property;
+    const [a, id, c] = parts;
+    const key = `${method} ${a ?? ""}${parts.length > 1 ? "/:id" : ""}${c ? `/${c}` : ""}`;
+    const answer = <T extends { status: number; reason?: string }>(r: T, pick: (ok: T & { status: 200 }) => unknown) => (r.status === 200 ? send(res, 200, pick(r as T & { status: 200 })) : fail(r));
+    switch (parts.length <= 3 ? key : "") {
+      case "POST import":
+        return answer(await p.importList(body, query.get("version")), (r) => ({ imported: (r as any).imported }));
+      case "GET houses":
+        return answer(await p.houses(), ({ status: _s, ...rest }) => rest);
+      case "GET houses/:id":
+        return answer(await p.house(id as string), ({ status: _s, ...rest }) => rest);
+      case "POST houses/:id/decision":
+        return answer(await p.decide(id as string, body), (r) => ({ decision: (r as any).decision }));
+      case "POST houses/:id/agent":
+        return answer(await p.setAgent(id as string, body), (r) => ({ house: (r as any).house }));
+      case "POST houses/:id/messages":
+        return answer(await p.createMessage(id as string, body), (r) => ({ message: (r as any).message, held: (r as any).held }));
+      case "POST houses/:id/letters":
+        return answer(await p.createLetter(id as string, body), (r) => ({ letter: (r as any).letter, held: (r as any).held }));
+      case "GET decisions":
+        return answer(await p.decisions(), (r) => ({ decisions: (r as any).decisions }));
+      case "POST messages/:id":
+        return answer(await p.editMessage(id as string, body), (r) => ({ message: (r as any).message, held: (r as any).held }));
+      case "POST messages/:id/decision":
+        return answer(await p.decideMessage(id as string, body), (r) => (r as any).result);
+      case "POST letters/:id":
+        return answer(await p.editLetter(id as string, body), (r) => ({ letter: (r as any).letter, held: (r as any).held }));
+      case "POST letters/:id/decision":
+        return answer(await p.decideLetter(id as string, body), (r) => (r as any).result);
+      case "GET letters/:id/pdf": {
+        const r = await p.letterPdf(id as string);
+        if (r.status !== 200) return fail(r);
+        res.writeHead(200, { "content-type": "application/pdf", "cache-control": "no-store", "content-length": String(r.pdf.length) });
+        res.end(r.pdf);
+        return;
+      }
+      case "POST suppressions":
+        return answer(await p.suppress(body), (r) => ({ ok: true, added: (r as any).added }));
+      case "POST letter-wording":
+        return answer(await p.setWording(body), (r) => ({ ok: true, supplied: (r as any).supplied }));
+      case "GET summaries":
+        return answer(await p.summaries(), (r) => ({ summaries: (r as any).summaries }));
+      default:
+        return send(res, 404, { error: "not_found" });
+    }
+  }
+
   const clock = options.now ?? Date.now;
   const failures = new Map<string, { count: number; since: number }>();
   const addressOf = (req: IncomingMessage): string => {
@@ -214,10 +277,26 @@ export function createRunnerServer(options: ServerOptions = {}): Server {
       return send(res, 401, { error: "unauthorised" });
     }
     const routeName = `${method} /v1/${parts[1] ?? ""}`.slice(0, 40).replace(/[^A-Za-z0-9/ _-]/g, "");
-    api(req, res, method, parts.slice(1), runtime, query).catch((err: unknown) => {
+    const failed = (err: unknown) => {
+      // Something only an owner may do, asked for by a member who is not one: said plainly, and not a fault.
+      if (err instanceof ControlError && err.code === "not_permitted") {
+        if (!res.headersSent) send(res, 403, { reason: "not_permitted" });
+        return;
+      }
       // Nothing the caller sent is written to the log: not the path beyond its first word, not the body, not an error's own text.
       console.error(`${routeName} failed: ${err instanceof Error ? err.name : "error"}`);
       if (!res.headersSent) send(res, 500, { error: "internal_error" });
-    });
+    };
+    const run = () => api(req, res, method, parts.slice(1), runtime, query);
+    if (!options.requireMember) {
+      run().catch(failed);
+      return;
+    }
+    // Who is signed in: an active member of THIS tenant, or the call goes no further. Another tenant's member is nobody here.
+    const header = req.headers["x-wh-member"];
+    runtime.memberOf(typeof header === "string" ? header : null).then((member) => {
+      if (!member) return send(res, 401, { error: "unauthorised" });
+      return runtime.actingAs(member.memberId, run);
+    }).catch(failed);
   });
 }
