@@ -208,13 +208,46 @@ async function main() {
   assert.equal((await api(client.cookie, "GET", `v1/property/houses/${on[0].id}`)).json.house.sheet.why.length, 3);
   step("the client read and changed their own wording through the site (a broken offer template is refused; the owner cannot change it)");
 
+  // 5c. The client's own settings, the weekly summary, and stopping everything.
+  const settings = (await api(client.cookie, "GET", "v1/property/settings")).json;
+  assert.deepEqual([settings.mode, settings.stopped, settings.settings.auto.enquire.on, settings.settings.auto.viewing.on, settings.settings.auto.letter.on, Object.hasOwn(settings.settings.auto, "offer")], ["dry_run", false, false, false, false, false]);
+  // In dry run nothing can be put on "without asking": there is no mailbox. An offer has no switch at all.
+  await api(client.cookie, "POST", "v1/property/templates/enquire/confirm", {});
+  assert.equal((await api(client.cookie, "POST", "v1/property/settings", { limits: { agentEmailsPerDay: 3 }, rules: { minProfitRating: 3 }, notify: { weekly: false } })).status, 200);
+  const refused = await api(client.cookie, "POST", "v1/property/settings", { auto: { enquire: true } });
+  assert.deepEqual([refused.status, refused.json.reason], [409, "cannot_turn_on:enquire:mailbox"]);
+  assert.equal((await api(client.cookie, "POST", "v1/property/settings", { auto: { offer: true } })).status, 422);
+  assert.equal((await api(ownerThere, "POST", "v1/property/settings", { waitMinutes: 10 })).status, 404, "the settings are the client's to change");
+  assert.equal((await api(ownerThere, "GET", "v1/property/settings")).json.settings.limits.agentEmailsPerDay, 3);
+  assert.match((await http(client.cookie, "GET", "/house/property/settings")).text, /Settings/);
+  // The weekly summary, written now because the owner asked, read by the client.
+  assert.equal((await api(ownerThere, "POST", `v1/rooms/${CLIENT.slug}-property:property/run`, {})).status, 202);
+  let summaries = [];
+  for (let i = 0; i < 40 && summaries.length === 0; i += 1) {
+    await new Promise((r) => setTimeout(r, 250));
+    summaries = (await api(client.cookie, "GET", "v1/property/summaries")).json.summaries;
+  }
+  assert.equal(summaries.length, 1);
+  assert.match((await api(client.cookie, "GET", `v1/outputs/${summaries[0].id}`)).json.body, /Dry run\./);
+  assert.match((await http(client.cookie, "GET", "/house/property/summary")).text, /The White House/);
+  // The client can stop everything and cannot start it again; the owner can.
+  assert.equal((await api(client.cookie, "POST", "v1/kill-switch", { on: true })).status, 200);
+  assert.equal((await api(client.cookie, "GET", "v1/property/settings")).json.stopped, true);
+  assert.equal((await api(client.cookie, "POST", "v1/kill-switch", { on: false })).status, 403);
+  assert.equal((await api(ownerThere, "POST", "v1/kill-switch", { on: false })).status, 200);
+  assert.equal((await api(client.cookie, "GET", "v1/property/settings")).json.stopped, false);
+  // Nobody was sent a notice: this run has no sender, and that is what was written down.
+  const notices = (await asAdmin(CLIENT.database, (c) => c.query("select kind, outcome from property_notices order by created_at"))).rows;
+  assert.ok(notices.length >= 1 && notices.every((n) => n.outcome === "no_sender" || n.outcome === "switched_off"), JSON.stringify(notices));
+  step("the client's settings (nothing can go without asking in dry run; no switch for an offer), the weekly summary, and stopping everything (only the owner starts it again)");
+
   // 6. Isolation: the client's session reaches nothing of the owner's, by the site.
   const ownerEventsBefore = (await asAdmin(OWNER.database, (c) => c.query("select coalesce(max(seq), 0)::int as n from events"))).rows[0].n;
   for (const route of ["v1/house", "v1/accounts", "v1/instructions", "v1/rooms/roots:data/approvals", "v1/rooms/salekh-ventures:outreach/followups", "v1/property/decisions"]) {
     const r = await api(client.cookie, "GET", route);
     assert.deepEqual([r.status, /roots|mastore|twilight|salekh-ventures/i.test(r.text)], [404, false], route);
   }
-  for (const route of ["v1/kill-switch", "v1/ask", `v1/accounts/${asked[0].id}/revoke`, "v1/property/letter-wording"]) assert.equal((await api(client.cookie, "POST", route, {})).status, 404, route);
+  for (const route of ["v1/ask", `v1/accounts/${asked[0].id}/revoke`, "v1/property/letter-wording", "v1/property/import"]) assert.equal((await api(client.cookie, "POST", route, {})).status, 404, route);
   const forged = client.cookie.replace(/\.[^.]+$/, `.${"A".repeat(43)}`);
   assert.equal((await api(forged, "GET", "v1/property/houses")).status, 401);
   assert.equal((await asAdmin(OWNER.database, (c) => c.query("select count(*)::int as n from properties"))).rows[0].n, 0, "nothing of the client's is in the owner's database");
@@ -264,6 +297,8 @@ async function main() {
     await shoot("running-08-owner-sign-ups", "/house/accounts", owner, [900, 800]);
     await shoot("running-09-owner-in-client-room", "/house/property", ownerThere, [1500, 1300]);
     await shoot("running-10-templates", "/house/property/templates", client.cookie, [1500, 1250]);
+    await shoot("running-11-settings", "/house/property/settings", client.cookie, [3700, 2500]);
+    await shoot("running-12-weekly-summary", "/house/property/summary", client.cookie, [1900, 1250]);
     proxy.close();
     step(`screenshots of the running pages written to ${path.relative(ROOT, SHOTS)}`);
   }

@@ -98,6 +98,13 @@ await check("DRY RUN is on: nothing can be sent or posted, and no mailbox is con
   if (r.json?.mode !== "dry_run") return `the mode is "${r.json?.mode}", not dry_run`;
   return r.json?.mailbox?.connected === false && r.json?.post?.connected === false ? true : "a mailbox or a post provider is connected";
 });
+await check("nothing is set to go without asking, and nothing is stopped", async () => {
+  const r = await call(CLIENT.url, "/v1/property/settings", asClient);
+  if (r.status !== 200) return `the settings could not be read: ${r.status}`;
+  const on = Object.entries(r.json?.settings?.auto ?? {}).filter(([, v]) => v?.on).map(([k]) => k);
+  if (on.length > 0) return `set to go without asking: ${on.join(", ")}`;
+  return r.json?.stopped === false ? true : "everything is stopped (the kill switch is set)";
+});
 await check("isolation 3: the client's runner has nothing of the owner's (rooms, sign-ups, floors)", async () => {
   for (const route of ["/v1/rooms/roots:data/approvals", "/v1/rooms/salekh-ventures:outreach/followups", "/v1/rooms/mastore:research/approvals", "/v1/accounts"]) {
     const r = await call(CLIENT.url, route, asClient);
