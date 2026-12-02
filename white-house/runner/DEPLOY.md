@@ -221,9 +221,9 @@ white-house-runner listening on 0.0.0.0:<port> (API v1 on)
 
 Check: `GET /health` on the new service answers `{"status":"ok"}`. `GET /v1/house` with its token and no member answers 401.
 
-### 3a. Known gap: the image
+### 3a. The image: build the client's service from `Dockerfile.client`
 
-The client's container is built from the same image as yours, so it also contains the `businesses/` folders (your floors' notes). No route serves a file and the client's runner starts no agent, so nothing reads them, but they should not sit there. A client-only image is not built yet. Decide whether that blocks you; it is a small change to the Dockerfile.
+**Before the first deploy of the client's service**, set its Dockerfile path to `Dockerfile.client` (Settings, Build). That image has none of your `businesses/`, `agents/` or `skills/` folders. A client's service built from the ordinary `Dockerfile` does not start: it says `NOT STARTED: ... the owner's folders are in this image`. The detail, and what has not been verified, is in "The client's service is built from `Dockerfile.client`" near the end of this file.
 
 ### 4. The site (Vercel): new variables, then one redeploy
 
@@ -336,3 +336,41 @@ What the client's screen will say (from Microsoft's documentation as I know it; 
 If the client's organisation does not let people consent for themselves, the screen says an administrator's approval is needed: their IT has to approve the app.
 
 **Not verified against Microsoft.** The transport is tested against a stub only. Watch the first real send: (1) whether the read-back confirms it (if Exchange replaces the message's id, the read-back says "not confirmed", and the gateway then drops that action to recommend-only until you raise it again); (2) Microsoft issues a new refresh token on each use and the token in the variable is not replaced by itself, so expect to repeat the consent within about 90 days unless that is built.
+
+## Added later on 2 Dec 2026: the client's image, the site's address, and the pre-flight
+
+### The client's service is built from `Dockerfile.client`
+
+This closes the gap noted at step 3a. `white-house/Dockerfile.client` builds the same runner **without** `businesses/`, `agents/`, `skills/` and `CLAUDE.md`. Its last build step prints what is in the image and stops the build if any of those is there (look for `client image check passed` in the build log).
+
+On the client's runner service in Railway: **Settings, Build, Dockerfile path: `Dockerfile.client`** (root directory still `white-house`). Leave your own service on `Dockerfile`.
+
+The runner checks again at start. A client's service that finds any of those folders beside it does not start, and says `NOT STARTED: ... the owner's folders are in this image (...). Build it with Dockerfile.client`. So the wrong image cannot serve a client.
+
+**Not verified by a build:** Docker was not running on the Mac this was written on, so `Dockerfile.client` has not been built here. It is the owner's Dockerfile with four COPY lines taken out and one check added, and a test reads the file to confirm exactly what it copies. The first Railway build is the first real one: read its log.
+
+### The site's own address
+
+| Variable (on the site) | | What it is |
+|---|---|---|
+| `HOUSE_SITE_URL` | | Optional. The address sign-in links are built on. Unset: `https://www.salekhventures.com`. It must be a plain `https://` address with no path; anything else is ignored and the default is used. |
+
+### Before inviting a client: the pre-flight
+
+After everything above is deployed and the client has been approved (step 5), run this on the Mac, from the repository root:
+
+```sh
+npm run test:house        # once: it compiles the site's own sign-in code, which the pre-flight uses
+PREFLIGHT_SITE_URL=... PREFLIGHT_OWNER_RUNNER_URL=... PREFLIGHT_CLIENT_RUNNER_URL=... \
+PREFLIGHT_OWNER_TOKEN=... PREFLIGHT_CLIENT_TOKEN=... PREFLIGHT_SESSION_SECRET=... \
+PREFLIGHT_CLIENT_EMAIL=... PREFLIGHT_CLIENT_TENANT=... PREFLIGHT_CLIENT_MEMBER=... \
+node e2e/preflight.mjs
+```
+
+Type the values into the terminal for that one command (a leading space keeps it out of the shell's history in most setups); do not put them in a file. Optional: `PREFLIGHT_VARIABLE_NAMES` is a file holding the NAMES of the variables set on the client's service, one per line, and they are checked against the list of the owner's.
+
+It prints one line per check, `PASS` or `FAIL`, and ends with a count. It checks that each runner refuses the other's token, that the client's runner will not act for nobody, that it is a client's service in DRY RUN with no mailbox connected, that it has nothing of the owner's, that with a real client session the site opens the client's room and answers "not found" for every one of the owner's paths, that a tampered session is refused, and that a new sign-up is pending and reaches nothing.
+
+**It is safe against the live addresses.** It reads, and it makes one change: one throwaway pending sign-up (at `preflight.invalid`, which can receive nothing and is sent nothing), which it then revokes. It leaves that one revoked row in your sign-ups list. It never prints a token, the secret or a session.
+
+Invite the client only when every line says PASS.

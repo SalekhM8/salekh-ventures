@@ -1157,3 +1157,29 @@ One change to an earlier rule: an enquiry or viewing request may now state the *
 - Link tokens are still not single use (15 minutes). An open item from before.
 - The client's image still carries the owner's `businesses/` folders (the image half of step 16).
 - Auto outreach (OD5) and notification emails (OD6) are not built. Migration 0025 holds only the sign-up tables; the tables those two need will be a later migration.
+
+## Client tenant: closing the gaps before a deployment, 2 Dec 2026 (evening)
+
+### GP1. A client's image has nothing of the owner's, and a client's runner will not start in one that has
+
+`Dockerfile.client` (the owner's `Dockerfile` is untouched, so the owner's build cannot be broken by this). It copies the runner's own code and the migrations and nothing else, lists its contents at build and fails if `businesses`, `agents`, `skills` or `CLAUDE.md` is there. Because a wrong setting on the service would silently use the owner's image, the runner also checks at start: with the client profile, any of those folders beside it stops the start. **Docker was not running on this machine, so the client image has not been built here**; a test reads the file to confirm what it copies.
+
+### GP2. The address a sign-in link is built on is configuration
+
+`HOUSE_SITE_URL`, with the live site as the default. A value that is not a plain https address with no path is ignored, so a mistake in it cannot make a sign-in link point at someone else's page.
+
+### GP3. A pre-flight script, safe to run against the live addresses
+
+`e2e/preflight.mjs`. Read-only apart from one throwaway pending sign-up that it revokes. It cannot see a service's variables from outside; what it checks is that the client's runner is up **as a client's service**, which itself refuses to start with any of the owner's variables set, and, if given a file of variable NAMES, those names. The local end-to-end run runs it against local runners and the local site, and runs it again with the two tokens crossed to see it fail.
+
+### OD8. The owner's decision of 2 Dec 2026: reasons on a house, and a line saying what the ratings mean
+
+`why` on a house (up to 10 lines of up to 400 characters), shown as "Why it's here" under the header and as one line on the card. `ratings_note` for the whole list, which travels beside the list file in the import's body, not inside it, because the file stays a plain list of houses. Stored as a setting, in the owner's name.
+
+### UI3. The Templates screen is wired
+
+`/house/property/templates`, to the routes built earlier. The client edits; the owner reads. The placeholders are chips that put one in at the cursor; what is locked is shown locked, in words. The Settings screen is a design only (`10-settings.html`): nothing behind it is built.
+
+### Left alone, for the owner to decide: the cursor dot
+
+The small dot and ring that follow the pointer are the site's own `Cursor` component (`src/components/ui/Cursor.tsx`), put on every page by the root layout (`src/app/layout.tsx`). It shows on the Property room, the pending page and sign-in as well. It was not removed. To switch it off for the client's pages only, the smallest change is in that component: read the path (`usePathname` from `next/navigation`) and render nothing when it starts with `/house`. It already does nothing on touch screens and for people who ask for reduced motion.
