@@ -266,7 +266,9 @@ export function createMessages(deps: PropertyDeps) {
               decided_at = coalesce(m.decided_at, a.decided_at), updated_at = $1
          from approvals a
         where a.approval_id = m.approval_id and m.status in ('waiting', 'approved')
-          and (a.status in ('rejected', 'expired', 'voided') or a.expires_at <= $1 or a.consumed_at is not null or (m.status = 'waiting' and a.status = 'approved'))`,
+          and (a.status in ('rejected', 'expired', 'voided') or a.expires_at <= $1
+               or (a.consumed_at is not null and exists (select 1 from actions x where x.approval_id = a.approval_id and x.status = 'failed'))
+               or (m.status = 'waiting' and a.status = 'approved'))`,
       [now]));
   }
 

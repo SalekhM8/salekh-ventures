@@ -3,8 +3,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import { control } from "./helpers.js";
-import { CLIENT_TOKEN, openClientDb, PASSWORDS } from "./property-helpers.js";
+import pg from "pg";
+import { adminUrl, control, serverUrl } from "./helpers.js";
+import { openClientDb, PASSWORDS } from "./property-helpers.js";
 import { BOOTSTRAP_FAILED, bootstrapFromEnv } from "../dist/bootstrap.js";
 import { dummyAction, propertyActions } from "../dist/control/action-types.js";
 import { clientProfileProblems, OWNER_ONLY_ENV, profileFromEnv, propertyModeFromEnv } from "../dist/profile.js";
@@ -41,6 +42,29 @@ test("the property-client profile: one floor with one Property room, the client 
   assert.deepEqual((await current("schedule", "property")).value, { live: true, runs: "weekly", daily_at: "08:00", days: [5] });
   assert.ok(Number.isFinite((await current("budget", "property")).value.daily_limit_gbp));
   assert.equal((await db.rows("select timezone from tenants"))[0].timezone, "Europe/London");
+
+  // A client's database is closed to every login but its own three: a login from anywhere else on the same server cannot connect.
+  const stranger = "wh_proptenant_stranger";
+  const server = new pg.Client({ connectionString: adminUrl("postgres") });
+  await server.connect();
+  try {
+    await server.query(`drop role if exists ${stranger}`);
+    await server.query(`create role ${stranger} login password 'fixture-stranger-password'`);
+    const url = new URL(serverUrl());
+    url.username = stranger;
+    url.password = "fixture-stranger-password";
+    url.pathname = `/${db.database}`;
+    const knock = new pg.Client({ connectionString: url.toString() });
+    await assert.rejects(knock.connect(), (err) => err.code === "42501", "permission denied for the database");
+    await knock.end().catch(() => undefined);
+    url.pathname = "/postgres";
+    const elsewhere = new pg.Client({ connectionString: url.toString() });
+    await elsewhere.connect(); // the same login can connect where nothing was closed: it is the client's database that refuses it
+    await elsewhere.end();
+  } finally {
+    await server.query(`drop role if exists ${stranger}`);
+    await server.end();
+  }
 
   // A second start changes nothing.
   await db.boot({ tenantId: TENANT, clientName: "Somebody Else", clientEmail: "client@fixture-client.example.test" });

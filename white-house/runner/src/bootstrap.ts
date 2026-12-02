@@ -112,6 +112,14 @@ export interface BootstrapOptions {
   profile?: TenantProfile;
   clientName?: string | undefined;
   clientEmail?: string | undefined;
+  /**
+   * Close the database to every login but the three made here (and its owner): CONNECT is taken away from PUBLIC.
+   * Without this, any login on the same Postgres server can connect to any database on it, and the White House
+   * roles are shared across a server, so "a separate database" on a shared server would be no wall at all.
+   * Always done for a client's tenant. For the owner's house it is done only when asked (WH_DB_LOCK=1), so that
+   * an existing deployment is not changed by this code arriving.
+   */
+  lockDatabase?: boolean;
 }
 
 export const PATCH_REASON = "set by the owner through the server's settings";
@@ -323,6 +331,10 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
       roles.push(login);
     }
 
+    if (options.lockDatabase ?? options.profile === "property-client") {
+      await client.query((await client.query("select format('revoke connect on database %I from public', $1::text) as sql", [database])).rows[0].sql as string);
+    }
+
     // "First boot" is decided before the seed runs, because the seed itself adds default outreach settings.
     const firstBoot = (await client.query("select 1 from config_versions where tenant_id = $1 and kind = 'setting' and key = 'outreach' limit 1", [options.tenantId])).rows.length === 0;
     const forClient = options.profile === "property-client";
@@ -394,6 +406,7 @@ export async function bootstrapFromEnv(env: Env, log: (line: string) => void = c
       tenantId: env.WH_TENANT_ID as string, tenantSlug: env.WH_TENANT_SLUG ?? "salekh", tenantName: env.WH_TENANT_NAME ?? "Salekh",
       ownerName: env.WH_OWNER_NAME, ownerEmail: env.WH_OWNER_EMAIL, carried,
       profile, clientName: env.WH_CLIENT_NAME, clientEmail: env.WH_CLIENT_EMAIL,
+      ...(env.WH_DB_LOCK === "1" ? { lockDatabase: true } : {}),
       ...(env.MIGRATIONS_DIR ? { migrationsDir: env.MIGRATIONS_DIR } : {}),
       ...(env.WH_OUTREACH_SETTINGS_PATCH ? { settingsPatch: env.WH_OUTREACH_SETTINGS_PATCH } : {}),
       ...(env.WH_ENQUIRY_RUNG !== undefined && env.WH_ENQUIRY_RUNG !== "" ? { enquiryRung: /^[0-9]$/.test(env.WH_ENQUIRY_RUNG.trim()) ? Number(env.WH_ENQUIRY_RUNG.trim()) : Number.NaN } : {}),

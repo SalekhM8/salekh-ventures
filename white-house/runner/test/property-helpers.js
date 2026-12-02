@@ -8,6 +8,7 @@ import { makeWhRoot } from "./house-helpers.js";
 import { bootstrap } from "../dist/bootstrap.js";
 import { createRuntime } from "../dist/runtime.js";
 import { createRunnerServer } from "../dist/server.js";
+import { seed } from "../dist/seed.js";
 
 export const CLIENT_TOKEN = "fixture-client-token-not-a-secret";
 export const PASSWORDS = { agent: "fixture-agent-password-1", gateway: "fixture-gateway-password-2", ui: "fixture-ui-password-3" };
@@ -61,7 +62,16 @@ export function openClientDb(label, { passwords = PASSWORDS } = {}) {
     async newClient(over = {}) {
       const tenantId = randomUUID();
       const slug = `fixture-${tenantId.slice(0, 8)}`;
-      await db.boot({ tenantId, tenantSlug: slug, ...over });
+      // The first client in a file goes through the whole bootstrap (migrations, logins, seed), as a server's start does.
+      // Later ones only need the seed, by the same code with the same profile: the database and its logins are already there.
+      if (!pools) await db.boot({ tenantId, tenantSlug: slug, ...over });
+      else {
+        await seed({
+          connectionString: adminUrl(database), tenantId, tenantSlug: slug, tenantName: "Fixture Client Ltd",
+          ownerName: "Fixture Operator", ownerEmail: "operator@fixture-operator.example.test",
+          profile: "property-client", clientName: "Fixture Client", clientEmail: "client@fixture-client.example.test", ...over,
+        });
+      }
       if (!pools) {
         pools = { gatewayDb: control.createDb(loginUrl("gateway")), uiDb: control.createDb(loginUrl("ui"), 4), agentDb: control.createDb(loginUrl("agent"), 4) };
         open.push({ close: () => Promise.all([pools.gatewayDb.end(), pools.uiDb.end(), pools.agentDb.end()]) });
