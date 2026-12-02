@@ -1,0 +1,167 @@
+/* Passing the house UI's requests to a White House runner. The token and the member are added here, on the server,
+   so neither ever reaches the browser, and neither is ever taken from it.
+
+   There is one runner per tenant (the owner's, and one for each client). WHICH runner a request goes to is decided
+   by the tenant inside the signed session and by nothing else: not a header, not a cookie, not the path, not a
+   query. A tenant with no runner set is answered 503. It is never given another tenant's runner.
+
+   What may be asked is a closed list per role. Anything not on the list for that role is answered 404 here and is
+   not passed on to any runner:
+
+     the owner, on the owner's own tenant   the house's routes, as before
+     the owner, on a client's tenant        read everything there; import the list; the letter wording; prepare
+                                            drafts; the kill switch. Not the client's own decisions or approvals
+     a client                               their Property room, answers to their own approvals, their summaries
+                                            and outputs. Nothing else at all
+
+   Nothing of Next is used here, so it can be tested alone, with a faked fetch. */
+
+import type { Identity } from "./houseAuth";
+import { ownerTenant, runnerFor, type Env } from "./houseMembers";
+
+type Method = "GET" | "POST";
+type Rule = [Method | "ANY", RegExp];
+
+const ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const ROOM = "[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*";
+const rule = (method: Rule[0], pattern: string): Rule => [method, new RegExp(`^${pattern}$`)];
+
+/** The owner's own house. Unchanged from before there were clients. */
+const OWNER_HOUSE: Rule[] = [
+  rule("ANY", "v1/house"),
+  rule("ANY", "v1/outputs/[\\w-]+"),
+  rule("ANY", "v1/outputs/[\\w-]+/score"),
+  rule("ANY", "v1/approvals/[\\w-]+"),
+  rule("ANY", "v1/kill-switch"),
+  rule("ANY", "v1/rooms/[\\w-]+:[\\w-]+/(run|acknowledge|approvals|calls|followups|followup-rung|plans)"),
+  rule("ANY", "v1/prospects/[\\w-]+/(outcome|followup|put-back|plan)"),
+  rule("ANY", "v1/followups/[\\w-]+"),
+  rule("ANY", "v1/followups/[\\w-]+/decision"),
+  rule("ANY", "v1/ask"),
+  rule("ANY", "v1/instructions"),
+  rule("ANY", "v1/instructions/[\\w-]+"),
+];
+
+/** What both the client and the owner may do in a client's Property room. */
+const PROPERTY_SHARED: Rule[] = [
+  rule("GET", "v1/property/houses"),
+  rule("GET", `v1/property/houses/${ID}`),
+  rule("POST", `v1/property/houses/${ID}/(agent|messages|letters)`),
+  rule("POST", `v1/property/messages/${ID}`),
+  rule("POST", `v1/property/letters/${ID}`),
+  rule("GET", `v1/property/letters/${ID}/pdf`),
+  rule("POST", "v1/property/suppressions"),
+  rule("GET", "v1/property/summaries"),
+  rule("GET", `v1/outputs/${ID}`),
+];
+
+/** The client's alone: Interested or Pass, and the yes. */
+const CLIENT_ONLY: Rule[] = [
+  rule("POST", `v1/property/houses/${ID}/decision`),
+  rule("POST", `v1/property/messages/${ID}/decision`),
+  rule("POST", `v1/property/letters/${ID}/decision`),
+  rule("POST", `v1/approvals/${ID}`),
+];
+
+/** The owner's alone, on a client's tenant. */
+const OWNER_ON_CLIENT: Rule[] = [
+  rule("GET", "v1/house"),
+  rule("POST", "v1/property/import"),
+  rule("GET", "v1/property/decisions"),
+  rule("POST", "v1/property/letter-wording"),
+  rule("POST", "v1/kill-switch"),
+  rule("GET", `v1/rooms/${ROOM}/approvals`),
+  rule("POST", `v1/rooms/${ROOM}/run`),
+];
+
+const IMPORT = "v1/property/import";
+const MAX_BODY = 64 * 1024;
+const MAX_IMPORT_BODY = 1024 * 1024;
+const VERSION = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$/;
+
+function rulesFor(identity: Identity, env: Env): Rule[] {
+  if (identity.role === "client") return identity.tenant === ownerTenant(env) ? [] : [...PROPERTY_SHARED, ...CLIENT_ONLY];
+  return identity.tenant === ownerTenant(env) ? OWNER_HOUSE : [...PROPERTY_SHARED, ...OWNER_ON_CLIENT];
+}
+
+/** May this person ask this of their tenant's runner? `path` is the joined path, already decoded. */
+export function allowedFor(identity: Identity, env: Env, method: string, path: string): boolean {
+  return rulesFor(identity, env).some(([m, re]) => (m === "ANY" || m === method) && re.test(path));
+}
+
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+const NOT_FOUND = () => json(404, { reason: "not_found" });
+
+export interface ProxyInput {
+  request: Request;
+  /** The path after /api/house/, as segments. */
+  path: string[];
+  /** Who the signed session says this is. null: nobody. */
+  identity: Identity | null;
+  env: Env;
+  fetch: typeof fetch;
+}
+
+export async function proxyHouse(input: ProxyInput): Promise<Response> {
+  const { request, identity, env } = input;
+  if (!identity) return json(401, { reason: "not_signed_in" });
+  const method = request.method;
+  if (method !== "GET" && method !== "POST") return NOT_FOUND();
+  // A change must come from this site's own pages, never from another site's form or script.
+  if (method === "POST") {
+    const origin = request.headers.get("origin");
+    if (origin) {
+      let host: string | null = null;
+      try { host = new URL(origin).host; } catch { host = null; }
+      const here = [request.headers.get("host"), (() => { try { return new URL(request.url).host; } catch { return null; } })()];
+      if (!host || !here.includes(host)) return json(403, { reason: "bad_origin" });
+    }
+  }
+  let joined: string;
+  try {
+    joined = input.path.map(decodeURIComponent).join("/");
+  } catch {
+    return NOT_FOUND();
+  }
+  // Checked against the closed list for this person's role. The patterns admit no "..", no "%", no "?" and no stray slash.
+  if (!allowedFor(identity, env, method, joined)) return NOT_FOUND();
+
+  // The runner: this session's tenant's own, or none.
+  const runner = runnerFor(identity.tenant, env);
+  if (!runner) return json(503, { reason: "runner_not_connected" });
+
+  // The one query that is passed on: the version of a list being imported.
+  let query = "";
+  if (joined === IMPORT) {
+    const version = new URL(request.url).searchParams.get("version");
+    if (version !== null) {
+      if (!VERSION.test(version)) return NOT_FOUND();
+      query = `?version=${encodeURIComponent(version)}`;
+    }
+  }
+
+  let body: ArrayBuffer | undefined;
+  if (method === "POST") {
+    const limit = joined === IMPORT ? MAX_IMPORT_BODY : MAX_BODY;
+    const declared = Number(request.headers.get("content-length") ?? 0);
+    if (declared > limit) return json(413, { reason: "body_too_large" });
+    body = await request.arrayBuffer();
+    if (body.byteLength > limit) return json(413, { reason: "body_too_large" });
+  }
+
+  try {
+    const res = await input.fetch(`${runner.url}/${joined}${query}`, {
+      method,
+      // Exactly these and no others. The member is the one in the signed session: the browser cannot name one.
+      headers: { authorization: `Bearer ${runner.token}`, "content-type": "application/json", ...(identity.member ? { "x-wh-member": identity.member } : {}) },
+      body,
+      cache: "no-store",
+      signal: AbortSignal.timeout(joined === IMPORT ? 30_000 : 8000),
+    });
+    // A letter's PDF is passed through byte for byte. Everything else from a runner is JSON.
+    const pdf = (res.headers.get("content-type") ?? "").startsWith("application/pdf");
+    return new Response(await res.arrayBuffer(), { status: res.status, headers: { "content-type": pdf ? "application/pdf" : "application/json", "cache-control": "no-store" } });
+  } catch {
+    return json(503, { reason: "runner_unreachable" });
+  }
+}
