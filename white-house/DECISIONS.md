@@ -1174,7 +1174,7 @@ One change to an earlier rule: an enquiry or viewing request may now state the *
 
 ### OD8. The owner's decision of 2 Dec 2026: reasons on a house, and a line saying what the ratings mean
 
-`why` on a house (up to 10 lines of up to 400 characters), shown as "Why it's here" under the header and as one line on the card. `ratings_note` for the whole list, which travels beside the list file in the import's body, not inside it, because the file stays a plain list of houses. Stored as a setting, in the owner's name.
+`why` on a house (up to 10 lines of up to 400 characters), shown as "Why it's here" under the header and as one line on the card. `ratings_note` for the whole list, which travels beside the list file in the import's body, not inside it, because the file stays a plain list of houses. Stored as a setting, in the owner's name. Later the same day, by the owner: the note may be up to 1,200 characters (no line breaks) and sits closed behind a plain link, "What the ratings mean", above the filters; and the first reason on a card runs the card's full width under the address and price, two lines at most.
 
 ### UI3. The Templates screen is wired
 

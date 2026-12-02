@@ -52,7 +52,7 @@ export function OwnerTools({ here, home, tenants }: { here: string; home: string
               <input className="field" style={{ maxWidth: 180 }} placeholder="list_v1" aria-label="Version" value={version} onChange={(e) => setVersion(e.target.value.slice(0, 60))} />
               <button type="button" className="pill s k" disabled={busy} onClick={load}>Load the list</button>
             </div>
-            <input className="field" style={{ marginTop: 8 }} placeholder="What the ratings mean, in one line (optional; leave empty to keep what is there)" aria-label="What the ratings mean" value={note} onChange={(e) => setNote(e.target.value.slice(0, 300))} />
+            <textarea className="field" rows={3} style={{ marginTop: 8 }} placeholder="What the ratings mean (optional, up to 1,200 characters, no line breaks; leave empty to keep what is there)" aria-label="What the ratings mean" value={note} onChange={(e) => setNote(e.target.value.replace(/\s*[\r\n]+\s*/g, " ").slice(0, 1200))} />
           </>
         )}
         {said && <p role="status" className="state" style={{ marginTop: 10 }}>{said}</p>}

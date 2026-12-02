@@ -55,8 +55,8 @@
 .prop .price{font:300 26px/1 var(--serif);letter-spacing:-.02em;white-space:nowrap}
 .prop .head{display:flex;justify-content:space-between;gap:14px;align-items:flex-start}
 .prop .addr{font:300 20px/1.2 var(--serif);letter-spacing:-.02em}
-/* The first reason a house is on the list, on its card: one line, cut short if it is longer. */
-.prop .why1{margin-top:4px;font:400 13.5px/1.4 var(--sans);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* The first reason a house is on the list, on its card: the card's full width, two lines at most, then cut. */
+.prop .why1{margin-top:8px;font:400 13.5px/1.4 var(--sans);color:var(--muted);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
 .prop .grid{display:grid;gap:12px;margin-top:16px}
 .prop table{width:100%;border-collapse:collapse;font:400 14px/1.4 var(--sans)}
 .prop td{padding:7px 0;border-bottom:1px solid var(--blush);vertical-align:top}

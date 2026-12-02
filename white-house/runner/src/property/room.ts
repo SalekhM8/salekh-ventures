@@ -58,7 +58,7 @@ const viewHouse = (row: Row, decision: DecisionView | null, open: HouseView["ope
 const MAX_REASON = 1000;
 /** A line from the list's maker saying what the two ratings mean. Kept as a setting, shown once above the houses. */
 const RATINGS_NOTE_KEY = "property.ratings_note";
-const MAX_RATINGS_NOTE = 300;
+const MAX_RATINGS_NOTE = 1200;
 const WEEKLY_TITLE_PREFIX = "Weekly summary";
 
 export function createProperty(deps: PropertyDeps) {
@@ -93,7 +93,7 @@ export function createProperty(deps: PropertyDeps) {
     // An optional line saying what the ratings mean. Plain text, one line; null takes it away. Checked before anything is stored.
     const note = wrapped?.ratings_note;
     if (note !== undefined && note !== null && (typeof note !== "string" || !note.trim() || note.length > MAX_RATINGS_NOTE || /[\r\n]/.test(note.trim()))) {
-      return { status: 422, reason: `ratings_note must be one line of text, at most ${MAX_RATINGS_NOTE} characters` };
+      return { status: 422, reason: `ratings_note must be text with no line breaks, at most ${MAX_RATINGS_NOTE} characters` };
     }
     const imported = await tx((t) => storeList(t, { tenantId, businessId: e.floor.businessId, version: parsed.version, houses: parsed.houses, now: deps.clock() }));
     if (note !== undefined) {

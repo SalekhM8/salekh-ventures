@@ -433,8 +433,8 @@ POST /v1/property/import?version=list_v2
 { "houses": [ ...the list file's contents, unchanged... ], "ratings_note": "Likely to sell: 5 is on the market now. Profit: 5 is the top fifth of this list." }
 ```
 
-- `ratings_note` is one line of at most 300 characters. Leave the key out and the note stays as it was. `"ratings_note": null` takes it away.
+- `ratings_note` is text of at most 1,200 characters with no line breaks. Leave the key out and the note stays as it was. `"ratings_note": null` takes it away.
 - A bare list (the file itself as the body) is still accepted and leaves the note as it was.
-- In the site, the owner's strip above the client's room has an optional box, "What the ratings mean": type the line there when loading the list and the site wraps the file as above.
+- In the site, the owner's strip above the client's room has an optional box, "What the ratings mean": type or paste it there when loading the list and the site wraps the file as above.
 
-`GET /v1/property/houses` answers it as `"ratingsNote": "text or null"`, to be shown once, small, above the houses.
+`GET /v1/property/houses` answers it as `"ratingsNote": "text or null"`, shown once above the filters, closed, behind a plain link "What the ratings mean" that opens it in place.

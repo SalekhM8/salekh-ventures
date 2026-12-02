@@ -249,7 +249,9 @@ test("ratings: two optional figures out of five on a house, and one optional lin
     wrong[1].profit_rating = bad;
     assert.equal((await s.call("POST", IMPORT, wrong, { as: "owner" })).status, 422, String(bad));
   }
-  for (const note of ["", "two\nlines", "x".repeat(301), 5]) assert.equal((await s.call("POST", IMPORT, { houses: list, ratings_note: note }, { as: "owner" })).status, 422, String(note).slice(0, 12));
+  assert.equal((await s.call("POST", IMPORT, { houses: list, ratings_note: "x".repeat(1200) }, { as: "owner" })).status, 200, "1,200 characters is the most");
+  await s.call("POST", IMPORT, { houses: list, ratings_note: null }, { as: "owner" });
+  for (const note of ["", "two\nlines", "x".repeat(1201), 5]) assert.equal((await s.call("POST", IMPORT, { houses: list, ratings_note: note }, { as: "owner" })).status, 422, String(note).slice(0, 12));
   assert.equal((await s.call("GET", "/v1/property/houses")).body.ratingsNote, null);
   // A house with no ratings has none: nothing is made up for it.
   assert.equal((await db.rows("select count(*)::int as n from properties where tenant_id = $1 and sheet ? 'profit_rating'", [client.tenantId]))[0].n, 1);

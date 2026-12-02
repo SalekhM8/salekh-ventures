@@ -85,11 +85,11 @@ function HouseCard({ h, open }: { h: House; open: () => void }) {
       <div className="head">
         <div style={{ minWidth: 0 }}>
           <div className="addr">{h.address}, {h.postcode}</div>
-          {h.sheet.why?.[0] && <div className="why1">{h.sheet.why[0]}</div>}
           <div className="small" style={{ marginTop: 4 }}>{meta(h)}</div>
         </div>
         <div style={{ textAlign: "right" }}><div className="price">{gbp(h.price)}</div><div className="small">{h.priceKind}</div></div>
       </div>
+      {h.sheet.why?.[0] && <p className="why1">{h.sheet.why[0]}</p>}
       <Ratings sheet={h.sheet} />
       {play && <p className="small" style={{ marginTop: 10, color: "var(--muted)" }}>Profit {gbp(play.profit)} at this price · most to pay {gbp(play.max_price)}</p>}
       <div className="head" style={{ marginTop: 12, alignItems: "center" }}>
@@ -382,6 +382,7 @@ export function PropertyRoom({ role, who, initialHouse = null }: { role: Role; w
   const [filter, setFilter] = useState<(typeof FILTERS)[number][0]>("all");
   const [openId, setOpenId] = useState<string | null>(initialHouse && /^[0-9a-f-]{36}$/i.test(initialHouse) ? initialHouse : null);
   const [all, setAll] = useState(false);
+  const [noteOpen, setNoteOpen] = useState(false);
   const fetchList = useCallback(() => api<Listing>("GET", "houses"), []);
   const apply = useCallback((r: Awaited<ReturnType<typeof fetchList>>) => {
     if (r.ok) { setListing(r.body); setProblem(""); }
@@ -415,7 +416,12 @@ export function PropertyRoom({ role, who, initialHouse = null }: { role: Role; w
         {problem ? <p className="lede" role="alert">{problem}</p> : !listing ? <p className="lede">Loading your houses…</p> : houses.length === 0 ? <p className="lede">No houses have been added to your room yet.</p> : (
           <>
             <p className="lede">{houses.length} houses that work on your numbers. {count("on")} are on the market; {count("off")} are not, and for those a letter goes to the owner only on your say.</p>
-            {listing.ratingsNote && <p className="small" style={{ marginTop: 8, maxWidth: "62ch" }}>{listing.ratingsNote}</p>}
+            {listing.ratingsNote && (
+              <div style={{ marginTop: 8 }}>
+                <button type="button" className="link" aria-expanded={noteOpen} aria-controls="ratings-note" onClick={() => setNoteOpen(!noteOpen)}>What the ratings mean</button>
+                {noteOpen && <p id="ratings-note" className="small" style={{ marginTop: 6, maxWidth: "70ch", color: "var(--muted)" }}>{listing.ratingsNote}</p>}
+              </div>
+            )}
             <div className="filters">{FILTERS.map(([id, label]) => <button key={id} type="button" className={`pill s${filter === id ? " k" : ""}`} onClick={() => setFilter(id)}>{label} {count(id)}</button>)}</div>
             {groups.filter(([, list]) => list.length > 0).map(([label, list]) => (
               <div key={label}>

@@ -61,7 +61,7 @@ h2{font:300 24px/1.15 var(--serif);letter-spacing:-.02em}
 .head{display:flex;justify-content:space-between;gap:14px;align-items:flex-start}
 .addr{font:300 20px/1.2 var(--serif);letter-spacing:-.02em}
 .n{font:600 13px/1 var(--sans);color:var(--soft);margin-right:8px}
-.why1{margin-top:4px;font:400 13.5px/1.4 var(--sans);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.why1{margin-top:8px;font:400 13.5px/1.4 var(--sans);color:var(--muted);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
 .grid{display:grid;gap:12px;margin-top:16px}
 table{width:100%;border-collapse:collapse;font:400 14px/1.4 var(--sans)}
 td{padding:7px 0;border-bottom:1px solid var(--blush);vertical-align:top}
@@ -92,14 +92,16 @@ tr.t td{font-weight:600}
 <main class="wrap">
   <h1>Your houses.</h1>
   <p class="lede">18 houses that work on your numbers. 8 are on the market; 10 are not, and for those a letter goes to the owner only on your say.</p>
-  <p class="small" style="margin-top:8px;max-width:62ch">Likely to sell: 5 means it is on the market now. Profit: 5 is the top fifth of this list. (Placeholder wording: the list's maker supplies this line.)</p>
+  <div style="margin-top:8px"><a class="link" href="#" aria-expanded="true">What the ratings mean</a>
+  <p class="small" style="margin-top:6px;max-width:70ch;color:var(--muted)">Shown here opened; it starts closed, as the link alone. Placeholder wording, which the list's maker supplies: Likely to sell runs from 1 to 5, and 5 means the house is on the market now. Profit runs from 1 to 5 within this list, and 5 is the top fifth.</p></div>
   <div class="filters"><a class="pill s k">All 18</a><a class="pill s">On the market 8</a><a class="pill s">Not on the market 10</a><a class="pill s">Interested 1</a><a class="pill s">Passed 1</a></div>
   <p class="label" style="margin-top:22px">On the market</p>
   <ul class="grid c2" style="margin-top:8px"><li class="card">
   <div class="head">
-    <div style="min-width:0"><div class="addr">1 Fixture Alder Row, ZZ1 1ZZ</div><div class="why1">Fixture reason: the asking price has come down since it was first listed.</div><div class="small" style="margin-top:4px">Terraced · 81 m² · on the market</div></div>
+    <div style="min-width:0"><div class="addr">1 Fixture Alder Row, ZZ1 1ZZ</div><div class="small" style="margin-top:4px">Terraced · 81 m² · on the market</div></div>
     <div style="text-align:right"><div class="price">£180,000</div><div class="small">asking</div></div>
   </div>
+  <p class="why1">Fixture reason: the asking price has come down since it was first listed.</p>
   <div class="rates">
   <div class="rate"><b>Likely to sell</b><span class="marks" aria-hidden="true"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i></span><span>5 of 5</span></div>
   <div class="rate"><b>Profit</b><span class="marks" aria-hidden="true"><i class="f"></i><i class="f"></i><i class="f"></i><i></i><i></i></span><span>3 of 5</span></div>
@@ -111,9 +113,10 @@ tr.t td{font-weight:600}
   </div>
 </li><li class="card">
   <div class="head">
-    <div style="min-width:0"><div class="addr">2 Fixture Bramble Row, ZZ2 2ZZ</div><div class="why1">Fixture reason: on the market for a long time.</div><div class="small" style="margin-top:4px">Semi-detached · 88 m² · on the market</div></div>
+    <div style="min-width:0"><div class="addr">2 Fixture Bramble Row, ZZ2 2ZZ</div><div class="small" style="margin-top:4px">Semi-detached · 88 m² · on the market</div></div>
     <div style="text-align:right"><div class="price">£200,000</div><div class="small">asking</div></div>
   </div>
+  <p class="why1">Fixture reason: on the market for a long time.</p>
   <div class="rates">
   <div class="rate"><b>Likely to sell</b><span class="marks" aria-hidden="true"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i></span><span>5 of 5</span></div>
   <div class="rate"><b>Profit</b><span class="marks" aria-hidden="true"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i></span><span>5 of 5</span></div>
@@ -125,9 +128,10 @@ tr.t td{font-weight:600}
   </div>
 </li><li class="card">
   <div class="head">
-    <div style="min-width:0"><div class="addr">3 Fixture Dapple Row, ZZ3 3ZZ</div><div class="why1">Fixture reason: priced well under similar houses nearby.</div><div class="small" style="margin-top:4px">Semi-detached · 109 m² · on the market</div></div>
+    <div style="min-width:0"><div class="addr">3 Fixture Dapple Row, ZZ3 3ZZ</div><div class="small" style="margin-top:4px">Semi-detached · 109 m² · on the market</div></div>
     <div style="text-align:right"><div class="price">£75,000</div><div class="small">asking</div></div>
   </div>
+  <p class="why1">Fixture reason: priced well under similar houses nearby.</p>
   <div class="rates">
   <div class="rate"><b>Likely to sell</b><span class="marks" aria-hidden="true"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i></span><span>5 of 5</span></div>
   <div class="rate"><b>Profit</b><span class="marks" aria-hidden="true"><i class="f"></i><i class="f"></i><i class="f"></i><i></i><i></i></span><span>3 of 5</span></div>
@@ -142,6 +146,7 @@ tr.t td{font-weight:600}
     <div style="min-width:0"><div class="addr">4 Fixture Ember Row, ZZ4 4ZZ</div><div class="small" style="margin-top:4px">Semi-detached · 77 m² · on the market</div></div>
     <div style="text-align:right"><div class="price">£115,000</div><div class="small">asking</div></div>
   </div>
+  
   <div class="rates">
   <div class="rate"><b>Likely to sell</b><span class="marks" aria-hidden="true"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i></span><span>5 of 5</span></div>
   <div class="rate"><b>Profit</b><span class="marks" aria-hidden="true"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span><span>4 of 5</span></div>
@@ -155,9 +160,10 @@ tr.t td{font-weight:600}
   <p class="label" style="margin-top:26px">Not on the market</p>
   <ul class="grid c2" style="margin-top:8px"><li class="card">
   <div class="head">
-    <div style="min-width:0"><div class="addr">9 Fixture Kestrel Row, ZZ9 9ZZ</div><div class="why1">Fixture reason: the owner tried to sell before and did not.</div><div class="small" style="margin-top:4px">Semi-detached · 94 m² · not on the market</div></div>
+    <div style="min-width:0"><div class="addr">9 Fixture Kestrel Row, ZZ9 9ZZ</div><div class="small" style="margin-top:4px">Semi-detached · 94 m² · not on the market</div></div>
     <div style="text-align:right"><div class="price">£177,000</div><div class="small">its value today</div></div>
   </div>
+  <p class="why1">Fixture reason: the owner tried to sell before and did not.</p>
   <div class="rates">
   <div class="rate"><b>Likely to sell</b><span class="marks" aria-hidden="true"><i class="f"></i><i class="f"></i><i class="f"></i><i></i><i></i></span><span>3 of 5</span></div>
   <div class="rate"><b>Profit</b><span class="marks" aria-hidden="true"><i class="f"></i><i class="f"></i><i></i><i></i><i></i></span><span>2 of 5</span></div>
@@ -169,9 +175,10 @@ tr.t td{font-weight:600}
   </div>
 </li><li class="card">
   <div class="head">
-    <div style="min-width:0"><div class="addr">10 Fixture Larch Row, ZZ1 1ZZ</div><div class="why1">Fixture reason: the owner tried to sell before and did not.</div><div class="small" style="margin-top:4px">Semi-detached · 59 m² · not on the market</div></div>
+    <div style="min-width:0"><div class="addr">10 Fixture Larch Row, ZZ1 1ZZ</div><div class="small" style="margin-top:4px">Semi-detached · 59 m² · not on the market</div></div>
     <div style="text-align:right"><div class="price">£169,000</div><div class="small">its value today</div></div>
   </div>
+  <p class="why1">Fixture reason: the owner tried to sell before and did not.</p>
   <div class="rates">
   <div class="rate"><b>Likely to sell</b><span class="marks" aria-hidden="true"><i class="f"></i><i class="f"></i><i></i><i></i><i></i></span><span>2 of 5</span></div>
   <div class="rate"><b>Profit</b><span class="marks" aria-hidden="true"><i class="f"></i><i class="f"></i><i></i><i></i><i></i></span><span>2 of 5</span></div>
@@ -186,6 +193,7 @@ tr.t td{font-weight:600}
     <div style="min-width:0"><div class="addr">11 Fixture Marram Row, ZZ2 2ZZ</div><div class="small" style="margin-top:4px">Semi-detached · 73 m² · not on the market</div></div>
     <div style="text-align:right"><div class="price">£137,000</div><div class="small">its value today</div></div>
   </div>
+  
   <div class="rates">
   <div class="rate"><b>Likely to sell</b><span class="marks" aria-hidden="true"><i class="f"></i><i class="f"></i><i class="f"></i><i></i><i></i></span><span>3 of 5</span></div>
   <div class="rate"><b>Profit</b><span class="marks" aria-hidden="true"><i class="f"></i><i></i><i></i><i></i><i></i></span><span>1 of 5</span></div>
@@ -200,6 +208,7 @@ tr.t td{font-weight:600}
     <div style="min-width:0"><div class="addr">12 Fixture Nettle Row, ZZ3 3ZZ</div><div class="small" style="margin-top:4px">Semi-detached · 69 m² · not on the market</div></div>
     <div style="text-align:right"><div class="price">£164,000</div><div class="small">its value today</div></div>
   </div>
+  
   <div class="rates">
   <div class="rate"><b>Likely to sell</b><span class="marks" aria-hidden="true"><i class="f"></i><i class="f"></i><i></i><i></i><i></i></span><span>2 of 5</span></div>
   <div class="rate"><b>Profit</b><span class="marks" aria-hidden="true"><i class="f"></i><i></i><i></i><i></i><i></i></span><span>1 of 5</span></div>
