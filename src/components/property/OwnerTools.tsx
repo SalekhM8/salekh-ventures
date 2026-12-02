@@ -11,6 +11,7 @@ export function OwnerTools({ here, home, tenants }: { here: string; home: string
   const [said, setSaid] = useState("");
   const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState("");
+  const [note, setNote] = useState("");
   const file = useRef<HTMLInputElement>(null);
   const go = async (tenant: string) => {
     setBusy(true);
@@ -23,7 +24,10 @@ export function OwnerTools({ here, home, tenants }: { here: string; home: string
     if (!chosen || !version.trim()) return setSaid("Choose the list file and give it a version, for example list_v1.");
     setBusy(true); setSaid("");
     try {
-      const res = await fetch(`/api/house/v1/property/import?version=${encodeURIComponent(version.trim())}`, { method: "POST", headers: { "content-type": "application/json" }, body: await chosen.text() });
+      // The list file is a plain list of houses. What the ratings mean, if typed here, travels beside it, not in it.
+      const text = await chosen.text();
+      const payload = note.trim() ? JSON.stringify({ version: version.trim(), houses: JSON.parse(text), ratings_note: note.trim() }) : text;
+      const res = await fetch(`/api/house/v1/property/import?version=${encodeURIComponent(version.trim())}`, { method: "POST", headers: { "content-type": "application/json" }, body: payload });
       const body = (await res.json().catch(() => ({}))) as { imported?: { total: number; added: number; changed: number; unchanged: number }; reason?: string };
       setSaid(res.ok && body.imported ? `Loaded ${body.imported.total} houses: ${body.imported.added} new, ${body.imported.changed} changed, ${body.imported.unchanged} as they were. Reload the page to see them.` : `Not loaded: ${body.reason ?? "the list could not be read"}. Nothing was changed.`);
     } catch {
@@ -48,6 +52,7 @@ export function OwnerTools({ here, home, tenants }: { here: string; home: string
               <input className="field" style={{ maxWidth: 180 }} placeholder="list_v1" aria-label="Version" value={version} onChange={(e) => setVersion(e.target.value.slice(0, 60))} />
               <button type="button" className="pill s k" disabled={busy} onClick={load}>Load the list</button>
             </div>
+            <input className="field" style={{ marginTop: 8 }} placeholder="What the ratings mean, in one line (optional; leave empty to keep what is there)" aria-label="What the ratings mean" value={note} onChange={(e) => setNote(e.target.value.slice(0, 300))} />
           </>
         )}
         {said && <p role="status" className="state" style={{ marginTop: 10 }}>{said}</p>}

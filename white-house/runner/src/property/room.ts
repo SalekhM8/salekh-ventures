@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { setConfig } from "../control/config.js";
+import { readCurrent, setConfig } from "../control/config.js";
 import { isUuid, type Tx } from "../control/db.js";
 import { emitEvent } from "../control/events.js";
 import { finishRun, startRun } from "../control/runs.js";
@@ -56,6 +56,9 @@ const viewHouse = (row: Row, decision: DecisionView | null, open: HouseView["ope
 });
 
 const MAX_REASON = 1000;
+/** A line from the list's maker saying what the two ratings mean. Kept as a setting, shown once above the houses. */
+const RATINGS_NOTE_KEY = "property.ratings_note";
+const MAX_RATINGS_NOTE = 300;
 const WEEKLY_TITLE_PREFIX = "Weekly summary";
 
 export function createProperty(deps: PropertyDeps) {
@@ -84,10 +87,22 @@ export function createProperty(deps: PropertyDeps) {
     if (!e.ok) return e.answer;
     if (!isOwner(e.actor)) return NOT_PERMITTED;
     // The file itself with ?version=, or { version, houses }.
-    const wrapped = !Array.isArray(body) && typeof body === "object" && body !== null ? (body as { version?: unknown; houses?: unknown }) : null;
-    const parsed = parseList(wrapped ? wrapped.houses : body, wrapped ? wrapped.version : versionInQuery);
+    const wrapped = !Array.isArray(body) && typeof body === "object" && body !== null ? (body as { version?: unknown; houses?: unknown; ratings_note?: unknown }) : null;
+    const parsed = parseList(wrapped ? wrapped.houses : body, wrapped ? (wrapped.version ?? versionInQuery) : versionInQuery);
     if (!parsed.ok) return { status: 422, reason: parsed.reason };
+    // An optional line saying what the ratings mean. Plain text, one line; null takes it away. Checked before anything is stored.
+    const note = wrapped?.ratings_note;
+    if (note !== undefined && note !== null && (typeof note !== "string" || !note.trim() || note.length > MAX_RATINGS_NOTE || /[\r\n]/.test(note.trim()))) {
+      return { status: 422, reason: `ratings_note must be one line of text, at most ${MAX_RATINGS_NOTE} characters` };
+    }
     const imported = await tx((t) => storeList(t, { tenantId, businessId: e.floor.businessId, version: parsed.version, houses: parsed.houses, now: deps.clock() }));
+    if (note !== undefined) {
+      const current = await tx((t) => readCurrent(t, { businessId: e.floor.businessId, kind: "setting", key: RATINGS_NOTE_KEY }));
+      const next = typeof note === "string" ? note.trim() : null;
+      if (((current?.value as { note?: string | null } | undefined)?.note ?? null) !== next) {
+        await setConfig(deps.uiDb, { tenantId, businessId: e.floor.businessId, kind: "setting", key: RATINGS_NOTE_KEY, value: { note: next }, memberId: e.actor.memberId, reason: "what the ratings mean, from the list that was imported", now: deps.clock() });
+      }
+    }
     deps.changed();
     return { status: 200, imported };
   }
@@ -103,7 +118,7 @@ export function createProperty(deps: PropertyDeps) {
   }
 
   /** Every house, in the list's own order within each tier, with where the room stands: the mode, the mailbox, the post, the wording. */
-  async function houses(): Promise<Answer<{ houses: HouseView[]; mode: string; mailbox: { connected: boolean; address: string | null }; post: { connected: boolean }; letterWording: { supplied: boolean } }>> {
+  async function houses(): Promise<Answer<{ houses: HouseView[]; ratingsNote: string | null; mode: string; mailbox: { connected: boolean; address: string | null }; post: { connected: boolean }; letterWording: { supplied: boolean } }>> {
     const e = await enter();
     if (!e.ok) return e.answer;
     await messages.sync();
@@ -119,6 +134,7 @@ export function createProperty(deps: PropertyDeps) {
       return {
         status: 200 as const,
         houses: rows.map((r) => viewHouse(r, latest.get(r.property_id) ?? null, open.get(r.property_id) ?? [])),
+        ratingsNote: (((await readCurrent(t, { businessId: e.floor.businessId, kind: "setting", key: RATINGS_NOTE_KEY }))?.value as { note?: string | null } | undefined)?.note) ?? null,
         mode: deps.mode,
         mailbox: { connected: deps.mailbox !== null, address: deps.mailbox?.address ?? null },
         post: { connected: letters.postConnected },

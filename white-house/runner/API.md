@@ -416,3 +416,25 @@ Kept in the owner's database. On a client's runner every one of these answers 40
 - `POST /v1/accounts/:id/revoke`. Takes effect on that person's next request.
 
 A client's runner prints its two member ids at start (`members of this tenant: owner <uuid>, client <uuid>`): the site is told the first in `HOUSE_MEMBERS`, and the second when the client's account is approved.
+
+## Reasons, ratings and the ratings note on an import  (added 2 Dec 2026)
+
+The list file stays a plain JSON list of houses. Each house may also carry, all optional:
+
+- `why`: a list of up to 10 lines, each 1 to 400 characters, in the list's maker's own words: why the house is on the list. Shown on the deal sheet as "Why it's here", directly under the house's header, and the first line on the house's card in the list. Absent or empty: nothing is shown.
+- `sell_rating` and `profit_rating`: whole numbers 1 to 5. Shown as "Likely to sell" and "Profit", each only when present.
+
+They are kept in `sheet` exactly as sent. Anything else that is not in the list of known fields still refuses the whole import.
+
+**What the ratings mean** is one line for the whole list, not part of any house, so it does not go in the list file. It travels beside it in the import's body:
+
+```
+POST /v1/property/import?version=list_v2
+{ "houses": [ ...the list file's contents, unchanged... ], "ratings_note": "Likely to sell: 5 is on the market now. Profit: 5 is the top fifth of this list." }
+```
+
+- `ratings_note` is one line of at most 300 characters. Leave the key out and the note stays as it was. `"ratings_note": null` takes it away.
+- A bare list (the file itself as the body) is still accepted and leaves the note as it was.
+- In the site, the owner's strip above the client's room has an optional box, "What the ratings mean": type the line there when loading the list and the site wraps the file as above.
+
+`GET /v1/property/houses` answers it as `"ratingsNote": "text or null"`, to be shown once, small, above the houses.

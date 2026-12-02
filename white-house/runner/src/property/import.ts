@@ -55,6 +55,8 @@ export const houseSchema = z.strictObject({
   comps: text(300),
   agent_name: text(120).min(1).optional(),
   agent_email: z.string().max(254).regex(EMAIL).optional(),
+  /** Why the house is on the list, in the list's maker's own words: up to 10 short lines. Shown as they are. */
+  why: z.array(text(400).min(1)).max(10).optional(),
   /** Two ratings out of five, when the list carries them: how likely the house is to sell, and the profit. Shown as they are. */
   sell_rating: z.number().int().min(1).max(5).optional(),
   profit_rating: z.number().int().min(1).max(5).optional(),

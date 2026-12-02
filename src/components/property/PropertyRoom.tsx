@@ -10,7 +10,7 @@ import { useCallback, useEffect, useState } from "react";
 
 type Role = "client" | "owner";
 interface Play { name: string; value: number; value_note: string; numbers: { price: number; stamp_duty: number; legal: number; works: number; selling: number; all_in: number }; profit: number; max_price: number; break_even: number; tested: string }
-interface Sheet { fa: number | null; type: string; worth_now: number; worth_note: string; plays: Play[]; best: string; checks: string[]; street_sales: [string, string, number][]; sell_rating?: number; profit_rating?: number }
+interface Sheet { fa: number | null; type: string; worth_now: number; worth_note: string; plays: Play[]; best: string; checks: string[]; street_sales: [string, string, number][]; sell_rating?: number; profit_rating?: number; why?: string[] }
 interface Decision { decision: "interested" | "pass"; reason: string | null; at: string }
 interface House {
   id: string; address: string; postcode: string; market: "on" | "off"; price: number; priceKind: string; listingUrl: string | null;
@@ -20,7 +20,7 @@ interface House {
 interface Message { id: string; kind: "enquire" | "viewing" | "offer"; status: string; to: { name: string | null; email: string } | null; subject: string; body: string; offerAmount: number | null; problems: string[]; warnings: string[]; payloadHash: string | null; reason: string | null; note: string | null }
 interface Letter { id: string; status: string; ownerName: string | null; ownerAddress: string | null; titleNumber: string | null; body: string; problems: string[]; notes: string[]; payloadHash: string | null; reason: string | null; note: string | null }
 interface Detail { house: House; decisions: Decision[]; messages: Message[]; letters: Letter[] }
-interface Listing { houses: House[]; mode: "dry_run" | "live"; mailbox: { connected: boolean }; post: { connected: boolean } }
+interface Listing { houses: House[]; ratingsNote?: string | null; mode: "dry_run" | "live"; mailbox: { connected: boolean }; post: { connected: boolean } }
 
 const gbp = (n: number) => `£${Math.round(n).toLocaleString("en-GB")}`;
 const TYPE: Record<string, string> = { T: "Terraced", S: "Semi-detached", D: "Detached" };
@@ -83,7 +83,11 @@ function HouseCard({ h, open }: { h: House; open: () => void }) {
   return (
     <li className="card">
       <div className="head">
-        <div><div className="addr">{h.address}, {h.postcode}</div><div className="small" style={{ marginTop: 4 }}>{meta(h)}</div></div>
+        <div style={{ minWidth: 0 }}>
+          <div className="addr">{h.address}, {h.postcode}</div>
+          {h.sheet.why?.[0] && <div className="why1">{h.sheet.why[0]}</div>}
+          <div className="small" style={{ marginTop: 4 }}>{meta(h)}</div>
+        </div>
         <div style={{ textAlign: "right" }}><div className="price">{gbp(h.price)}</div><div className="small">{h.priceKind}</div></div>
       </div>
       <Ratings sheet={h.sheet} />
@@ -317,6 +321,13 @@ function DealSheet({ id, role, dryRun, back, changed }: { id: string; role: Role
         {said && <p role="alert" className="state failed" style={{ marginTop: 10 }}>{said}</p>}
       </div>
 
+      {h.sheet.why && h.sheet.why.length > 0 && (
+        <div className="card" style={{ marginTop: 12 }}>
+          <p className="label">Why it&apos;s here</p>
+          <ul className="bul">{h.sheet.why.map((w, i) => <li key={`${i}-${w}`}>{w}</li>)}</ul>
+        </div>
+      )}
+
       {shownMessages.map((m) => <MessageCard key={m.id} m={m} role={role} dryRun={dryRun} reload={async () => { await load(); changed(); }} />)}
       {shownLetters.map((l) => <LetterCard key={l.id} l={l} role={role} dryRun={dryRun} reload={async () => { await load(); changed(); }} />)}
 
@@ -404,6 +415,7 @@ export function PropertyRoom({ role, who, initialHouse = null }: { role: Role; w
         {problem ? <p className="lede" role="alert">{problem}</p> : !listing ? <p className="lede">Loading your houses…</p> : houses.length === 0 ? <p className="lede">No houses have been added to your room yet.</p> : (
           <>
             <p className="lede">{houses.length} houses that work on your numbers. {count("on")} are on the market; {count("off")} are not, and for those a letter goes to the owner only on your say.</p>
+            {listing.ratingsNote && <p className="small" style={{ marginTop: 8, maxWidth: "62ch" }}>{listing.ratingsNote}</p>}
             <div className="filters">{FILTERS.map(([id, label]) => <button key={id} type="button" className={`pill s${filter === id ? " k" : ""}`} onClick={() => setFilter(id)}>{label} {count(id)}</button>)}</div>
             {groups.filter(([, list]) => list.length > 0).map(([label, list]) => (
               <div key={label}>
@@ -412,6 +424,7 @@ export function PropertyRoom({ role, who, initialHouse = null }: { role: Role; w
               </div>
             ))}
             {!all && groups.some(([, list]) => list.length > 8) && <p className="small" style={{ marginTop: 18 }}>Showing the first 8 of each. <button type="button" className="link" onClick={() => setAll(true)}>Show all</button></p>}
+            <p className="small" style={{ marginTop: 18 }}>What your emails and letters start with: <a className="link" href="/house/property/templates">your wording</a></p>
           </>
         )}
       </main>

@@ -225,3 +225,58 @@ test("the owner's own house has no Property room: its routes are simply not ther
   const rooms = (await house.call("GET", "/v1/house")).body.rooms.map((r) => r.id);
   assert.ok(rooms.length > 0 && !rooms.some((id) => id.endsWith(":property")));
 });
+
+test("ratings: two optional figures out of five on a house, and one optional line from the list's maker saying what they mean", async () => {
+  const client = await db.newClient();
+  const s = await db.serve(client);
+  const list = clone(FIXTURE_LIST);
+  Object.assign(list[0], { sell_rating: 5, profit_rating: 3 });
+  list[8].sell_rating = 2;
+  const done = await s.call("POST", "/v1/property/import", { version: "fixture-v1", houses: list, ratings_note: "  Likely to sell: 5 is on the market now. Profit: 5 is the top fifth of this list.  " }, { as: "owner" });
+  assert.equal(done.status, 200);
+  const got = (await s.call("GET", "/v1/property/houses")).body;
+  assert.equal(got.ratingsNote, "Likely to sell: 5 is on the market now. Profit: 5 is the top fifth of this list.");
+  const of = (a) => got.houses.find((x) => x.address === a).sheet;
+  assert.deepEqual([of("1 Fixture Alder Row").sell_rating, of("1 Fixture Alder Row").profit_rating, of("9 Fixture Kestrel Row").sell_rating, of("9 Fixture Kestrel Row").profit_rating, of("2 Fixture Bramble Row").sell_rating], [5, 3, 2, undefined, undefined]);
+  // A list with no note leaves the note as it is; null takes it away; the bare list (no wrapper) has nowhere to carry one.
+  await s.call("POST", IMPORT, list, { as: "owner" });
+  assert.equal((await s.call("GET", "/v1/property/houses")).body.ratingsNote, "Likely to sell: 5 is on the market now. Profit: 5 is the top fifth of this list.");
+  await s.call("POST", IMPORT, { houses: list, ratings_note: null }, { as: "owner" });
+  assert.equal((await s.call("GET", "/v1/property/houses")).body.ratingsNote, null);
+  // Not a rating, not a line: the whole import is refused and nothing changes.
+  for (const bad of [0, 6, 2.5, "4"]) {
+    const wrong = clone(list);
+    wrong[1].profit_rating = bad;
+    assert.equal((await s.call("POST", IMPORT, wrong, { as: "owner" })).status, 422, String(bad));
+  }
+  for (const note of ["", "two\nlines", "x".repeat(301), 5]) assert.equal((await s.call("POST", IMPORT, { houses: list, ratings_note: note }, { as: "owner" })).status, 422, String(note).slice(0, 12));
+  assert.equal((await s.call("GET", "/v1/property/houses")).body.ratingsNote, null);
+  // A house with no ratings has none: nothing is made up for it.
+  assert.equal((await db.rows("select count(*)::int as n from properties where tenant_id = $1 and sheet ? 'profit_rating'", [client.tenantId]))[0].n, 1);
+});
+
+test("why a house is here: up to ten short lines from the list's maker, kept as they are; absent or empty is nothing", async () => {
+  const withWhy = FIXTURE_LIST.filter((h) => Array.isArray(h.why));
+  assert.deepEqual([withWhy.length, FIXTURE_LIST.length - withWhy.length], [5, 13], "the fixture has houses with reasons and houses without");
+  const client = await db.newClient();
+  const s = await db.serve(client);
+  await db.withHouses(s);
+  const houses = (await s.call("GET", "/v1/property/houses")).body.houses;
+  for (const row of FIXTURE_LIST) assert.deepEqual(houses.find((x) => `${x.address}, ${x.postcode}` === row.a).sheet.why, row.why, row.a);
+  assert.deepEqual(houses.find((x) => x.address === "1 Fixture Alder Row").sheet.why, [
+    "Fixture reason: the asking price has come down since it was first listed.", "Fixture reason: no onward chain.", "Fixture reason: the listing says it needs work, so the price reflects a project.",
+  ]);
+  // The limits: at most ten lines, each of 1 to 400 characters, and a list of text. Anything else refuses the whole list.
+  const check = (why) => parseList([{ ...clone(FIXTURE_LIST[0]), why }], "fixture-v1");
+  assert.equal(check([]).ok, true);
+  assert.equal(check(Array(10).fill("A fixture reason.")).ok, true);
+  assert.equal(check(["x".repeat(400)]).ok, true);
+  for (const bad of [Array(11).fill("A fixture reason."), ["x".repeat(401)], [""], "one line", [5], [["nested"]], null]) {
+    const r = check(bad);
+    assert.equal(r.ok, false, JSON.stringify(bad).slice(0, 40));
+    assert.match(r.reason, /house 1: why/);
+  }
+  // Nothing of it reaches an event or the house snapshot.
+  assert.ok(!/Fixture reason/.test(JSON.stringify(await db.rows("select summary, payload from events where tenant_id = $1", [client.tenantId]))));
+  assert.ok(!/Fixture reason/.test(JSON.stringify((await s.call("GET", "/v1/house")).body)));
+});

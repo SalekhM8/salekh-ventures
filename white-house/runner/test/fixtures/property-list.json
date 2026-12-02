@@ -47,7 +47,12 @@
     260000
    ]
   ],
-  "comps": "74 similar-size terraced sales in ZZ1 1 since 2024"
+  "comps": "74 similar-size terraced sales in ZZ1 1 since 2024",
+  "why": [
+   "Fixture reason: the asking price has come down since it was first listed.",
+   "Fixture reason: no onward chain.",
+   "Fixture reason: the listing says it needs work, so the price reflects a project."
+  ]
  },
  {
   "a": "2 Fixture Bramble Row, ZZ2 2ZZ",
@@ -108,7 +113,11 @@
     225000
    ]
   ],
-  "comps": "235 similar-size semi-detached sales in ZZ2 2 since 2024"
+  "comps": "235 similar-size semi-detached sales in ZZ2 2 since 2024",
+  "why": [
+   "Fixture reason: on the market for a long time.",
+   "Fixture reason: no onward chain."
+  ]
  },
  {
   "a": "3 Fixture Dapple Row, ZZ3 3ZZ",
@@ -176,7 +185,10 @@
     144000
    ]
   ],
-  "comps": "32 similar-size semi-detached sales in ZZ3 3 since 2024"
+  "comps": "32 similar-size semi-detached sales in ZZ3 3 since 2024",
+  "why": [
+   "Fixture reason: priced well under similar houses nearby."
+  ]
  },
  {
   "a": "4 Fixture Ember Row, ZZ4 4ZZ",
@@ -529,7 +541,11 @@
     225000
    ]
   ],
-  "comps": "9 semi-detached sales on this street since 2024"
+  "comps": "9 semi-detached sales on this street since 2024",
+  "why": [
+   "Fixture reason: the owner tried to sell before and did not.",
+   "Fixture reason: similar houses on the street have sold well since."
+  ]
  },
  {
   "a": "10 Fixture Larch Row, ZZ1 1ZZ",
@@ -592,7 +608,10 @@
     220000
    ]
   ],
-  "comps": "8 semi-detached sales on this street since 2024"
+  "comps": "8 semi-detached sales on this street since 2024",
+  "why": [
+   "Fixture reason: the owner tried to sell before and did not."
+  ]
  },
  {
   "a": "11 Fixture Marram Row, ZZ2 2ZZ",
