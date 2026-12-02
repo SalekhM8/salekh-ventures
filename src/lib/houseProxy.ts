@@ -12,7 +12,7 @@
      the owner, on a client's tenant        read everything there; import the list; the letter wording; prepare
                                             drafts; the kill switch. Not the client's own decisions or approvals
      a client                               their Property room, answers to their own approvals, their summaries
-                                            and outputs. Nothing else at all
+                                            and outputs, their own settings, and stopping everything. Nothing else
 
    Nothing of Next is used here, so it can be tested alone, with a faked fetch. */
 
@@ -55,8 +55,11 @@ const PROPERTY_SHARED: Rule[] = [
   rule("POST", `v1/property/messages/${ID}`),
   rule("POST", `v1/property/letters/${ID}`),
   rule("GET", `v1/property/letters/${ID}/pdf`),
+  rule("GET", "v1/property/suppressions"),
   rule("POST", "v1/property/suppressions"),
   rule("GET", "v1/property/summaries"),
+  // The client's settings: read by both, changed by the client alone (below).
+  rule("GET", "v1/property/settings"),
   rule("GET", `v1/outputs/${ID}`),
   rule("GET", "v1/property/templates"),
   rule("GET", `v1/property/templates/${KIND}`),
@@ -72,6 +75,11 @@ const CLIENT_ONLY: Rule[] = [
   // The words that go out in the client's name are the client's to change.
   rule("POST", `v1/property/templates/${KIND}`),
   rule("POST", `v1/property/templates/${KIND}/reset`),
+  // What may go without asking is the client's to say, and so is confirming the wording it would go with.
+  rule("POST", "v1/property/settings"),
+  rule("POST", "v1/property/templates/(enquire|viewing|letter)/confirm"),
+  // The client may stop everything. Starting again is the owner's: the runner refuses a client who asks for that.
+  rule("POST", "v1/kill-switch"),
 ];
 
 /** The owner's alone, on a client's tenant. */

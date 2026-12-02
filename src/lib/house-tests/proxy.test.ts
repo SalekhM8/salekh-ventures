@@ -64,10 +64,11 @@ const CLIENT_PATHS: ["GET" | "POST", string][] = [
   ["POST", `v1/property/letters/${ID}`], ["POST", `v1/property/letters/${ID}/decision`], ["GET", `v1/property/letters/${ID}/pdf`], ["POST", "v1/property/suppressions"],
   ["GET", "v1/property/summaries"], ["GET", `v1/outputs/${ID}`], ["POST", `v1/approvals/${ID}`],
   ["GET", "v1/property/templates"], ["GET", "v1/property/templates/offer"], ["POST", "v1/property/templates/letter"], ["POST", "v1/property/templates/enquire/reset"], ["POST", "v1/property/templates/viewing/preview"],
+  ["GET", "v1/property/settings"], ["POST", "v1/property/settings"], ["POST", "v1/property/templates/letter/confirm"], ["GET", "v1/property/suppressions"], ["POST", "v1/kill-switch"],
 ];
 /** The owner's own, and what only an owner may do on a client's tenant. None of it is the client's. */
 const NOT_THE_CLIENTS: ["GET" | "POST", string][] = [
-  ["GET", "v1/house"], ["POST", "v1/kill-switch"], ["POST", "v1/ask"], ["GET", "v1/instructions"], ["POST", `v1/instructions/${ID}`],
+  ["GET", "v1/house"], ["GET", "v1/kill-switch"], ["POST", "v1/property/templates/offer/confirm"], ["POST", "v1/property/settings/reset"], ["POST", "v1/ask"], ["GET", "v1/instructions"], ["POST", `v1/instructions/${ID}`],
   ["GET", "v1/rooms/salekh-ventures:outreach/approvals"], ["GET", "v1/rooms/salekh-ventures:outreach/calls"], ["GET", "v1/rooms/salekh-ventures:outreach/followups"],
   ["GET", "v1/rooms/salekh-ventures:outreach/plans"], ["POST", "v1/rooms/roots:data/run"], ["POST", "v1/rooms/salekh-ventures:outreach/followup-rung"], ["POST", "v1/rooms/roots:data/acknowledge"],
   ["POST", `v1/followups/${ID}`], ["POST", `v1/followups/${ID}/decision`], ["POST", `v1/prospects/${ID}/outcome`], ["POST", `v1/prospects/${ID}/plan`], ["POST", `v1/outputs/${ID}/score`],
@@ -171,6 +172,7 @@ test("the owner: their own house on their own runner as before; a client's tenan
     ["POST", "v1/property/import?version=fixture-v1"], ["POST", "v1/property/letter-wording"], ["POST", `v1/property/houses/${ID}/agent`], ["POST", `v1/property/houses/${ID}/messages`],
     ["POST", `v1/property/houses/${ID}/letters`], ["POST", `v1/property/messages/${ID}`], ["POST", `v1/property/letters/${ID}`], ["GET", `v1/property/letters/${ID}/pdf`],
     ["POST", "v1/property/suppressions"], ["POST", "v1/kill-switch"], ["GET", `v1/rooms/${room}/approvals`], ["POST", `v1/rooms/${room}/run`],
+    ["GET", "v1/property/settings"], ["GET", "v1/property/suppressions"],
   ];
   for (const [method, path] of ownerPaths) assert.equal((await ask(c, OWNER_ON_CLIENT, method, path)).status, 200, path);
   assert.ok(c.calls.every((call) => call.url.startsWith(`${CLIENT_RUNNER}/v1/`) && call.headers.authorization === `Bearer ${ENV.WH_API_TOKEN_FIXTURE_CLIENT}` && call.headers["x-wh-member"] === OWNER_ON_CLIENT_ID));
@@ -178,7 +180,7 @@ test("the owner: their own house on their own runner as before; a client's tenan
   assert.deepEqual(c.toOwner(), []);
   // What is the client's alone is not offered to the owner there (the runner would refuse it in any case), nor the owner's other rooms.
   const m = c.calls.length;
-  for (const [method, path] of [["POST", `v1/property/houses/${ID}/decision`], ["POST", `v1/property/messages/${ID}/decision`], ["POST", `v1/property/letters/${ID}/decision`], ["POST", `v1/approvals/${ID}`], ["POST", "v1/ask"], ["GET", "v1/rooms/salekh-ventures:outreach/followups"], ["POST", "v1/property/templates/offer"], ["POST", "v1/property/templates/offer/reset"]] as const) {
+  for (const [method, path] of [["POST", `v1/property/houses/${ID}/decision`], ["POST", `v1/property/messages/${ID}/decision`], ["POST", `v1/property/letters/${ID}/decision`], ["POST", `v1/approvals/${ID}`], ["POST", "v1/ask"], ["GET", "v1/rooms/salekh-ventures:outreach/followups"], ["POST", "v1/property/templates/offer"], ["POST", "v1/property/templates/offer/reset"], ["POST", "v1/property/settings"], ["POST", "v1/property/templates/letter/confirm"]] as const) {
     assert.equal((await ask(c, OWNER_ON_CLIENT, method, path)).status, 404, path);
   }
   assert.equal(c.calls.length, m);
