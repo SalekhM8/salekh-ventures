@@ -6,7 +6,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -61,7 +63,10 @@ function envFor(side, port, extra) {
   };
 }
 const OWNER_ENV = { WH_ROLE: "standby", DIRECT_READ: "off", WH_USD_TO_GBP: "0.8" }; // a standby: it starts nothing and sends nothing
+/** Where a client's runner is started: a folder with nothing of the owner's beside it, as in the client's image. */
+const EMPTY_ROOT = mkdtempSync(path.join(tmpdir(), "wh-client-root-"));
 const CLIENT_ENV = {
+  WH_ROOT: EMPTY_ROOT,
   WH_TENANT_PROFILE: "property-client", WH_REQUIRE_MEMBER: "1", WH_TENANT_SLUG: "fixture-isoclient", WH_TENANT_NAME: "Fixture Iso Client",
   WH_CLIENT_NAME: "Fixture Client", WH_CLIENT_EMAIL: "client@fixture-client.example.test",
 };
@@ -219,6 +224,11 @@ test("item 5, credentials: the client's process is given none of the owner's var
     assert.ok(refused.lines.some((l) => l.startsWith("NOT STARTED: this is a client's service") && l.includes(name)), refused.lines.join("\n"));
     assert.ok(!refused.lines.join("\n").includes(value), "the value is never printed");
   }
+  // Nor from an image that carries the owner's folders (here: started in the repository itself, where they are).
+  const { WH_ROOT: _root, ...inTheRepo } = CLIENT_ENV;
+  const wrongImage = await startRunner(envFor(CLIENT, await freePort(), inTheRepo));
+  assert.equal(wrongImage.exit, 1);
+  assert.ok(wrongImage.lines.some((l) => l.startsWith("NOT STARTED: this is a client's service") && /the owner's folders are in this image \(businesses, agents/.test(l)), wrongImage.lines.join("\n"));
   // Nor without being told who is signed in, with a mode that is not exactly dry_run or live.
   const { WH_REQUIRE_MEMBER: _left, ...noMember } = CLIENT_ENV;
   const wrong = await startRunner(envFor(CLIENT, await freePort(), { ...noMember, WH_PROPERTY_MODE: "live" }));
@@ -278,4 +288,29 @@ test("item 7, create, run, delete: a made-up client is set up on a throwaway dat
   assert.deepEqual(await snapshot(), beforeCounts, "not one row of the owner's changed");
   // The owner's runner is still up and still answers as it did.
   assert.equal((await call(owner.base, OWNER.token, `/v1/outputs/${ids.ownerOutput}`)).status, 200);
+});
+
+test("item 6, files (the runner's part): the client's image is built without the owner's folders and checks itself; the owner's image is as it was", async () => {
+  const { ownerFoldersIn } = await import("../dist/profile.js");
+  const root = path.resolve(RUNNER_DIR, "..");
+  const there = ownerFoldersIn(root);
+  assert.ok(there.includes("businesses") && there.includes("agents"), "in the repository the owner's folders are there");
+  assert.deepEqual(ownerFoldersIn(EMPTY_ROOT), []);
+  const client = readFileSync(path.join(root, "Dockerfile.client"), "utf8");
+  const copies = client.split("\n").filter((l) => /^\s*COPY\b/.test(l));
+  // Everything copied into the client's image: the runner's own code and the migrations. Nothing else.
+  assert.deepEqual(copies.map((l) => l.trim().replace(/\s+/g, " ")), [
+    "COPY runner/package.json runner/package-lock.json ./", "COPY runner/tsconfig.json ./", "COPY runner/src ./src",
+    "COPY --from=build /white-house/runner/package.json ./runner/package.json", "COPY --from=build /white-house/runner/node_modules ./runner/node_modules", "COPY --from=build /white-house/runner/dist ./runner/dist",
+    "COPY db/migrations /opt/white-house-db/migrations",
+  ]);
+  // It lists what is in it and stops the build if anything of the owner's is there.
+  assert.match(client, /ls -A \/white-house/);
+  assert.match(client, /for owned in businesses agents skills CLAUDE\.md/);
+  assert.match(client, /CLIENT IMAGE CHECK FAILED[^\n]*exit 1/);
+  // No route of the runner returns a file from disk: the only bytes that are not JSON are a letter's PDF, made from the database.
+  const server = readFileSync(path.join(RUNNER_DIR, "src/server.ts"), "utf8");
+  assert.ok(!/readFile|createReadStream|sendFile/.test(server));
+  // The owner's image still has the floors' folders: its agents need them.
+  assert.match(readFileSync(path.join(root, "Dockerfile"), "utf8"), /^COPY businesses \.\/businesses$/m);
 });

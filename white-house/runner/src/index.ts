@@ -18,7 +18,7 @@ import { keepNotesMonths } from "./outreach/calls.js";
 import { breakerToday } from "./outreach/enquiries.js";
 import { apiKeyEnvName } from "./seed.js";
 import { createRunnerServer } from "./server.js";
-import { clientProfileProblems, profileFromEnv, propertyModeFromEnv, type PropertyMode, type TenantProfile } from "./profile.js";
+import { clientProfileProblems, ownerFoldersIn, profileFromEnv, propertyModeFromEnv, type PropertyMode, type TenantProfile } from "./profile.js";
 import { clientMailboxFromEnv } from "./property/connect.js";
 
 const env = process.env;
@@ -37,6 +37,9 @@ try {
   if (profile === "property-client") {
     const problems = clientProfileProblems(env);
     if (problems.length > 0) throw new Error(`this is a client's service (WH_TENANT_PROFILE=property-client): ${problems.join("; ")}`);
+    // Nor may the owner's folders sit beside it: a client's service is built from Dockerfile.client, which leaves them out.
+    const folders = ownerFoldersIn(env.WH_ROOT ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.."));
+    if (folders.length > 0) throw new Error(`this is a client's service (WH_TENANT_PROFILE=property-client): the owner's folders are in this image (${folders.join(", ")}). Build it with Dockerfile.client`);
   }
 } catch (err) {
   // Names of variables only: never a value.

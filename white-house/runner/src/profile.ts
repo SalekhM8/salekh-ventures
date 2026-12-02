@@ -12,6 +12,9 @@
  * starts.
  */
 
+import { existsSync, readdirSync, statSync } from "node:fs";
+import path from "node:path";
+
 type Env = Record<string, string | undefined>;
 
 export type TenantProfile = "house" | "property-client";
@@ -63,4 +66,23 @@ export function clientProfileProblems(env: Env): string[] {
   // Every call to a client's runner must say who is signed in: the owner has no approval rights there.
   if (env.WH_REQUIRE_MEMBER !== "1") problems.push("WH_REQUIRE_MEMBER must be 1 on a client's service");
   return problems;
+}
+
+/**
+ * The owner's folders that must not sit beside a client's runner: the floors' own facts and notes, and the agent
+ * definitions and skills (a client's runner starts no agent). The client's image (Dockerfile.client) leaves them
+ * out and checks at build time; this is the same check at start, so that the wrong image cannot serve a client.
+ */
+export const OWNER_ONLY_FOLDERS = ["businesses", "agents", "skills"] as const;
+
+/** Which of them are there (as folders with something in them) under the white-house root this runner was started in. */
+export function ownerFoldersIn(whRoot: string): string[] {
+  return OWNER_ONLY_FOLDERS.filter((name) => {
+    const dir = path.join(whRoot, name);
+    try {
+      return existsSync(dir) && statSync(dir).isDirectory() && readdirSync(dir).length > 0;
+    } catch {
+      return true; // cannot be looked at: treated as there
+    }
+  });
 }

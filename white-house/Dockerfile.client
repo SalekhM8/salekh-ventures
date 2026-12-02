@@ -1,0 +1,44 @@
+# The image for a CLIENT's runner. Build context is white-house/, as for the owner's image:
+#   docker build -f white-house/Dockerfile.client -t white-house-client white-house/
+# On Railway, set the client's service to build with this file (the service's Dockerfile path: Dockerfile.client).
+#
+# It is the owner's image WITHOUT anything of the owner's: no businesses/ (the owner's floors, their facts and
+# notes), no agents/ and no skills/ (a client's runner starts no agent and calls no model), and no CLAUDE.md.
+# What is left is the runner's own code and the migrations. The last step lists what is in the image and fails the
+# build if any of those is there. The runner checks again at start (profile.ts): a client's service that finds
+# one of them beside it refuses to start.
+
+FROM node:22-slim AS build
+WORKDIR /white-house/runner
+COPY runner/package.json runner/package-lock.json ./
+RUN npm ci
+COPY runner/tsconfig.json ./
+COPY runner/src ./src
+RUN npm run build && npm prune --omit=dev
+
+FROM node:22-slim
+ENV NODE_ENV=production
+# The runner binds 127.0.0.1 unless told otherwise. In a container it must listen on all interfaces.
+ENV HOST=0.0.0.0
+WORKDIR /white-house
+COPY --from=build /white-house/runner/package.json ./runner/package.json
+COPY --from=build /white-house/runner/node_modules ./runner/node_modules
+COPY --from=build /white-house/runner/dist ./runner/dist
+
+# The migrations, for the database setup at start: outside /white-house, root's alone (as in the owner's image).
+COPY db/migrations /opt/white-house-db/migrations
+RUN chown -R root:root /opt/white-house-db && chmod -R go-rwx /opt/white-house-db
+ENV MIGRATIONS_DIR=/opt/white-house-db/migrations
+
+# What is in the image, printed in the build log, and a hard stop if anything of the owner's is there.
+RUN echo "contents of /white-house:" && ls -A /white-house && \
+    for owned in businesses agents skills CLAUDE.md BRIEF.md DECISIONS.md evals; do \
+      if [ -e "/white-house/$owned" ]; then echo "CLIENT IMAGE CHECK FAILED: /white-house/$owned must not be in a client's image"; exit 1; fi; \
+    done && \
+    echo "client image check passed: nothing of the owner's is in it"
+
+# No USER line on purpose, as in the owner's image: dist/start.js sets the database up as root, then starts the
+# server as uid 1000 with the owner's URL taken out of its environment.
+WORKDIR /white-house/runner
+EXPOSE 8080
+CMD ["node", "dist/start.js"]
