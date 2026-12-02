@@ -17,8 +17,8 @@ interface House {
   agent: { name: string | null; email: string; source: string } | null; sheet: Sheet; decision: Decision | null;
   open: { type: "email" | "letter"; id: string; kind: string | null; status: string }[];
 }
-interface Message { id: string; kind: "enquire" | "viewing" | "offer"; status: string; to: { name: string | null; email: string } | null; subject: string; body: string; offerAmount: number | null; problems: string[]; warnings: string[]; payloadHash: string | null; reason: string | null; note: string | null }
-interface Letter { id: string; status: string; ownerName: string | null; ownerAddress: string | null; titleNumber: string | null; body: string; problems: string[]; notes: string[]; payloadHash: string | null; reason: string | null; note: string | null }
+interface Message { id: string; kind: "enquire" | "viewing" | "offer"; status: string; to: { name: string | null; email: string } | null; subject: string; body: string; offerAmount: number | null; problems: string[]; warnings: string[]; payloadHash: string | null; reason: string | null; note: string | null; auto?: boolean; sendsAt?: string | null }
+interface Letter { auto?: boolean; sendsAt?: string | null; id: string; status: string; ownerName: string | null; ownerAddress: string | null; titleNumber: string | null; body: string; problems: string[]; notes: string[]; payloadHash: string | null; reason: string | null; note: string | null }
 interface Detail { house: House; decisions: Decision[]; messages: Message[]; letters: Letter[] }
 interface Listing { houses: House[]; ratingsNote?: string | null; mode: "dry_run" | "live"; mailbox: { connected: boolean }; post: { connected: boolean } }
 
@@ -30,7 +30,7 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const meta = (h: House) => [TYPE[h.sheet.type] ?? h.sheet.type, h.sheet.fa ? `${h.sheet.fa} m²` : null, h.market === "on" ? "on the market" : "not on the market"].filter(Boolean).join(" · ");
 const KIND: Record<string, string> = { enquire: "Enquiry email", viewing: "Viewing request", offer: "Offer email" };
 const STATUS: Record<string, [string, string]> = {
-  draft: ["idle", "Draft"], waiting_for_you: ["waiting", "Waiting for your yes"], approved: ["waiting", "Approved, not sent yet"], approved_not_sent: ["idle", "Approved, not sent"],
+  draft: ["idle", "Draft"], scheduled: ["waiting", "Goes without asking"], waiting_for_you: ["waiting", "Waiting for your yes"], approved: ["waiting", "Approved, not sent yet"], approved_not_sent: ["idle", "Approved, not sent"],
   sending: ["waiting", "Sending"], sent: ["done", "Sent"], failed: ["failed", "Failed to send"], not_sent: ["idle", "Not sent"],
 };
 /** Why something cannot go, in plain words. */
@@ -40,8 +40,15 @@ const WHY: Record<string, string> = {
   privacy_wording_missing: "The privacy wording for letters has not been supplied yet.", kill_switch: "Everything is stopped at the moment.", cap_exceeded: "Today's limit has been reached. Try again tomorrow.",
   payload_mismatch: "It changed since you last saw it. Read it again, then press the button.", wrong_account: "Only the client can say yes to this.", only_the_client_sets_an_offer: "Only the client can set the figure of an offer.",
   no_mailbox: "Your mailbox is not connected yet, so it has not been sent.", post_not_connected: "Letters cannot be posted yet, so it has not gone.", not_permitted: "You cannot do that here.",
+  switched_off: "It did not go by itself: sending without asking was switched off. It needs your yes now.", everything_was_stopped: "It did not go by itself: everything was stopped. It needs your yes now.",
+  no_longer_matches_your_rules: "It did not go by itself: the house no longer matches your rules. It needs your yes now.", agent_changed: "It did not go by itself: the agent's address has changed since it was drafted. It needs your yes now.",
+  daily_limit: "Today's limit has been reached, so it waits for another day.", monthly_limit: "It did not go by itself: this month's limit for money has been reached. It needs your yes now.",
+  already_one_for_this_house: "It did not go by itself: there is already one of these for this house.", title_needs_a_person: "The title has more than one address on it. Type the owner's name and address in yourself.",
+  letter_changed: "It did not go by itself: the wording changed since it was drafted. It needs your yes now.",
   recommend_only: "Sending is not switched on for this room.", template_not_valid: "The template for this needs putting right first.", no_offer_figure: "Type the amount you are offering.",
 };
+/** When something will go without asking, as the client reads a time: "14:30 on 3 December". */
+const when = (iso: string) => { const d = new Date(iso); return `${d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })} on ${d.toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`; };
 const why = (reason: string | null | undefined) => (reason ? (WHY[reason] ?? "That could not be done. Try again.") : "");
 
 async function api<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<{ ok: boolean; status: number; body: T & { reason?: string } }> {
@@ -71,6 +78,8 @@ function Ratings({ sheet }: { sheet: Sheet }) {
 function statusLine(h: House): [string, string] {
   const waiting = h.open.find((o) => o.status === "waiting_for_you");
   if (waiting) return ["waiting", waiting.type === "letter" ? "A letter is waiting for your yes" : `${waiting.kind === "offer" ? "An offer" : waiting.kind === "viewing" ? "A viewing request" : "An enquiry"} is waiting for your yes`];
+  const going = h.open.find((o) => o.status === "scheduled");
+  if (going) return ["waiting", going.type === "letter" ? "A letter will be posted without asking" : `${going.kind === "viewing" ? "A viewing request" : "An enquiry"} will go without asking`];
   if (h.decision?.decision === "pass") return ["idle", `Passed: ${h.decision.reason ?? ""}`];
   if (h.decision?.decision === "interested") return ["done", "Interested"];
   if (h.open.length > 0) return ["idle", "A draft is open"];
@@ -120,7 +129,7 @@ function MessageCard({ m, role, dryRun, reload }: { m: Message; role: Role; dryR
   const [said, setSaid] = useState("");
   const [seen, setSeen] = useState(m);
   if (seen !== m) { setSeen(m); setSubject(m.subject); setBody(m.body); setToName(m.to?.name ?? ""); setToEmail(m.to?.email ?? ""); setOffer(m.offerAmount === null ? "" : String(m.offerAmount)); }
-  const open = ["draft", "waiting_for_you", "approved", "approved_not_sent"].includes(m.status);
+  const open = ["draft", "scheduled", "waiting_for_you", "approved", "approved_not_sent"].includes(m.status);
   const amount = offer.trim() === "" ? null : Number(offer.replace(/[£,\s]/g, ""));
   const dirty = subject !== m.subject || body !== m.body || toEmail.trim() !== (m.to?.email ?? "") || toName.trim() !== (m.to?.name ?? "") || (m.kind === "offer" && amount !== m.offerAmount);
   const [tone, label] = STATUS[m.status] ?? ["idle", m.status];
@@ -139,6 +148,7 @@ function MessageCard({ m, role, dryRun, reload }: { m: Message; role: Role; dryR
   return (
     <div className="card" style={{ marginTop: 12 }}>
       <div className="head" style={{ alignItems: "center" }}><p className="label">{KIND[m.kind]}</p><span className={`state ${tone}`}>{label}</span></div>
+      {m.status === "scheduled" && m.sendsAt && <p className="note" style={{ marginTop: 12 }}><b>This will be sent without asking at {when(m.sendsAt)},</b> as you set in Settings. Press Don&apos;t send to stop it. If you change it, it will wait for your yes instead.</p>}
       {m.note ? <p className="note" style={{ marginTop: 12 }}>{m.note}</p>
         : dryRun && open && <p className="note" style={{ marginTop: 12 }}><b>Dry run.</b> Nothing will be sent. If you press Send, your yes is recorded and that is all. When sending is switched on, anything you want sent must be approved again.</p>}
       {m.kind === "offer" && (
@@ -162,7 +172,7 @@ function MessageCard({ m, role, dryRun, reload }: { m: Message; role: Role; dryR
       {m.kind === "offer" && <p className="small" style={{ marginTop: 10 }}>Every offer says &quot;subject to contract&quot;. Only you can set the figure.</p>}
       {open && (
         <div className="row" style={{ marginTop: 14 }}>
-          {role === "client" && <button type="button" className="pill k" disabled={busy || dirty || !m.payloadHash || m.problems.length > 0 || m.status === "approved_not_sent" && dryRun} onClick={() => decide("send")}>Send</button>}
+          {role === "client" && <button type="button" className="pill k" disabled={busy || dirty || !m.payloadHash || m.problems.length > 0 || m.status === "approved_not_sent" && dryRun} onClick={() => decide("send")}>{m.status === "scheduled" ? "Send now" : "Send"}</button>}
           <button type="button" className="pill" disabled={busy || !dirty} onClick={save}>Save changes</button>
           {role === "client" && <button type="button" className="pill" disabled={busy} onClick={() => decide("dont_send")}>Don&apos;t send</button>}
         </div>
@@ -184,7 +194,7 @@ function LetterCard({ l, role, dryRun, reload }: { l: Letter; role: Role; dryRun
   const [said, setSaid] = useState("");
   const [seen, setSeen] = useState(l);
   if (seen !== l) { setSeen(l); setName(l.ownerName ?? ""); setAddress(l.ownerAddress ?? ""); setTitle(l.titleNumber ?? ""); setBody(l.body); }
-  const open = ["draft", "waiting_for_you", "approved", "approved_not_sent"].includes(l.status);
+  const open = ["draft", "scheduled", "waiting_for_you", "approved", "approved_not_sent"].includes(l.status);
   const titleDirty = name.trim() !== (l.ownerName ?? "") || address.trim() !== (l.ownerAddress ?? "") || title.trim().toUpperCase() !== (l.titleNumber ?? "");
   const dirty = titleDirty || body !== l.body;
   const [tone, label] = STATUS[l.status] ?? ["idle", l.status];
@@ -201,6 +211,7 @@ function LetterCard({ l, role, dryRun, reload }: { l: Letter; role: Role; dryRun
     <div className="card" style={{ marginTop: 12 }}>
       <div className="head" style={{ alignItems: "center" }}><p className="label">Letter to the owner</p><span className={`state ${tone}`}>{label.replace("sent", "posted").replace("Sent", "Posted").replace("send", "post")}</span></div>
       {l.note ? <p className="note" style={{ marginTop: 12 }}>{l.note}</p>
+        : l.status === "scheduled" && l.sendsAt ? <p className="note" style={{ marginTop: 12 }}><b>This will be posted without asking at {when(l.sendsAt)},</b> as you set in Settings. Press Don&apos;t post to stop it. If you change it, it will wait for your yes instead.</p>
         : dryRun && open && <p className="note" style={{ marginTop: 12 }}><b>Dry run.</b> Nothing will be posted. If you press Post it, your yes is recorded and that is all.</p>}
       {l.notes.map((n) => <p key={n} className="small" style={{ marginTop: 10 }}>{n}</p>)}
       <p className="label sec">The owner, from the title register</p>
@@ -223,7 +234,7 @@ function LetterCard({ l, role, dryRun, reload }: { l: Letter; role: Role; dryRun
       {l.problems.length === 0 && !dirty && open && l.payloadHash && <p className="state done" style={{ marginTop: 10 }}>It passes every check. <a className="link" href={`/api/house/v1/property/letters/${l.id}/pdf`} target="_blank" rel="noreferrer">See it as it would be printed</a></p>}
       {open && (
         <div className="row" style={{ marginTop: 14 }}>
-          {role === "client" && <button type="button" className="pill k" disabled={busy || dirty || !l.payloadHash || l.problems.length > 0 || l.status === "approved_not_sent" && dryRun} onClick={() => decide("send")}>Post it</button>}
+          {role === "client" && <button type="button" className="pill k" disabled={busy || dirty || !l.payloadHash || l.problems.length > 0 || l.status === "approved_not_sent" && dryRun} onClick={() => decide("send")}>{l.status === "scheduled" ? "Post it now" : "Post it"}</button>}
           <button type="button" className="pill" disabled={busy || !dirty} onClick={save}>Save changes</button>
           {role === "client" && <button type="button" className="pill" disabled={busy} onClick={() => decide("dont_send")}>Don&apos;t post</button>}
         </div>
@@ -430,7 +441,7 @@ export function PropertyRoom({ role, who, initialHouse = null }: { role: Role; w
               </div>
             ))}
             {!all && groups.some(([, list]) => list.length > 8) && <p className="small" style={{ marginTop: 18 }}>Showing the first 8 of each. <button type="button" className="link" onClick={() => setAll(true)}>Show all</button></p>}
-            <p className="small" style={{ marginTop: 18 }}>What your emails and letters start with: <a className="link" href="/house/property/templates">your wording</a></p>
+            <p className="small" style={{ marginTop: 18 }}><a className="link" href="/house/property/templates">Your wording</a> · <a className="link" href="/house/property/settings">Settings</a> · <a className="link" href="/house/property/summary">Weekly summaries</a></p>
           </>
         )}
       </main>

@@ -62,6 +62,19 @@ function Editor({ t, canEdit, saved }: { t: Template; canEdit: boolean; saved: (
     else if (r.status === 422) setProblems((r.body.reason ?? "").split("; ").filter(Boolean));
     else setSaid(r.status === 403 ? "Only the client can change the wording." : "It could not be saved just now. Try again.");
   };
+  /** "This is right as it stands": needed before anything made from it may go without a yes. */
+  const confirm = async () => {
+    setBusy(true); setSaid("");
+    const r = await call<{ template: Template }>("POST", `/${t.kind}/confirm`);
+    setBusy(false);
+    if (r.ok) { saved(r.body.template); setSaid("Confirmed as it stands."); } else setSaid("It could not be confirmed just now. Try again.");
+  };
+  const [history, setHistory] = useState<{ version: number; change: string; by: string | null; at: string }[] | null>(null);
+  const showHistory = async () => {
+    if (history) return setHistory(null);
+    const r = await call<{ history: { version: number; change: string; by: string | null; at: string }[] }>("GET", `/${t.kind}`);
+    if (r.ok) setHistory(r.body.history);
+  };
   const show = async () => {
     setBusy(true); setSaid("");
     const r = await call<Preview>("POST", `/${t.kind}/preview`, words());
@@ -103,10 +116,13 @@ function Editor({ t, canEdit, saved }: { t: Template; canEdit: boolean; saved: (
         {canEdit && <button type="button" className="pill k" disabled={busy || !dirty} onClick={() => save(false)}>Save</button>}
         <button type="button" className="pill" disabled={busy} onClick={show}>Preview</button>
         {canEdit && <button type="button" className="pill" disabled={busy || (t.isDefault && !dirty)} onClick={() => save(true)}>Put back the default</button>}
+        {canEdit && ["enquire", "viewing", "letter"].includes(t.kind) && <button type="button" className="pill" disabled={busy || dirty || t.problems.length > 0} onClick={confirm}>Confirm it as it stands</button>}
       </div>
+      {canEdit && ["enquire", "viewing", "letter"].includes(t.kind) && <p className="small" style={{ marginTop: 10 }}>Confirming says the wording is right as it is. It is needed before anything made from it may go without asking you (see Settings).</p>}
       {said && <p role="status" className="state" style={{ marginTop: 10 }}>{said}</p>}
       {!canEdit && <p className="small" style={{ marginTop: 10 }}>Only the client can change the wording.</p>}
-      {t.changedAt && <p className="small" style={{ marginTop: 10 }}>Last changed by {t.changedBy ?? "someone"} on {new Date(t.changedAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}. Earlier versions are kept.</p>}
+      {t.changedAt && <p className="small" style={{ marginTop: 10 }}>Last changed by {t.changedBy ?? "someone"} on {new Date(t.changedAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}. <button type="button" className="link" onClick={showHistory}>{history ? "Hide earlier versions" : "Earlier versions"}</button></p>}
+      {history && <ul className="bul">{history.map((h) => <li key={h.version}>Version {h.version}: {h.change === "reset" ? "put back to the default" : h.change === "confirmed" ? "confirmed as it stood" : "changed"} by {h.by ?? "someone"} on {new Date(h.at).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}</li>)}</ul>}
       {preview?.preview && (
         <div className="note" style={{ marginTop: 14 }}>
           <p className="label">Preview</p>
