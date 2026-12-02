@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings | Property | The White House (design)</title>
+<!-- STATIC DESIGN FOR SIGN-OFF. Nothing here is wired up. Addresses are made up; the figures are the fixture's. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300;9..144,400&family=Inter:wght@400;500;600&display=swap">
+<style>
+:root{--ink:#1a0e0b;--surface:#faf3ee;--panel:#ecd5c6;--light:#f6e7dd;--blush:#e8c7b5;--terracotta:#b03a2a;--muted:#4a3b34;--soft:#7a6a62;
+  --waiting:#8a5200;--done:#1c7046;--failed:#a8231b;--serif:"Fraunces",Georgia,serif;--sans:"Inter",ui-sans-serif,system-ui,sans-serif}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--surface);color:var(--ink);font:400 15px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+h1,h2,h3,p,ul,ol{margin:0}ul,ol{padding:0;list-style:none}
+a{color:inherit}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--blush);background:#fff}
+.brand{font:400 20px/1 var(--serif);letter-spacing:-.02em;white-space:nowrap}
+.brand span{font:600 10.5px/1 var(--sans);letter-spacing:.18em;text-transform:uppercase;color:var(--terracotta);margin-left:10px}
+.who{font:400 13px/1.3 var(--sans);color:var(--muted);text-align:right}
+.who{min-width:0}
+.who .name{display:block;max-width:52vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.who .state{display:block;white-space:nowrap}
+@media (max-width:480px){.bar{padding:14px 16px}.brand{font-size:17px}.brand span{margin-left:7px;letter-spacing:.14em}.who,.who .state{font-size:12px}}
+.wrap{max-width:1040px;margin:0 auto;padding:22px 16px 56px}
+.narrow{max-width:720px}
+h1{font:300 34px/1.1 var(--serif);letter-spacing:-.025em;text-wrap:balance}
+h2{font:300 24px/1.15 var(--serif);letter-spacing:-.02em}
+.lede{margin-top:8px;color:var(--muted);font-size:15px;max-width:62ch}
+.label{font:600 10.5px/1.4 var(--sans);letter-spacing:.18em;text-transform:uppercase;color:var(--terracotta)}
+.small{font:400 13px/1.45 var(--sans);color:var(--soft)}
+.card{background:#fff;border:1.5px solid var(--blush);border-radius:16px;padding:16px;overflow-wrap:anywhere;min-width:0}
+.panel{background:var(--panel);border-radius:12px;padding:12px 14px}
+.note{background:var(--light);border-radius:12px;padding:12px 14px;font:400 14px/1.5 var(--sans);color:var(--ink)}
+.pill{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border-radius:999px;border:1.5px solid var(--ink);background:transparent;color:var(--ink);font:600 14px/1 var(--sans);text-decoration:none;white-space:nowrap}
+.pill.k{background:var(--ink);color:var(--surface)}
+.pill.s{min-height:36px;padding:0 14px;font-size:13px}
+.pill.off{opacity:.45}
+/* A placeholder to put into a template: a plain outlined tag. */
+.chip{display:inline-flex;align-items:center;min-height:32px;padding:0 12px;border-radius:8px;border:1.5px solid var(--blush);background:var(--surface);font:500 13px/1 var(--sans);color:var(--ink)}
+/* What is fixed and cannot be edited: set apart, in the panel colour, and said to be locked in words. */
+.locked{margin-top:12px;background:var(--panel);border-radius:12px;padding:12px 14px;font:400 14px/1.5 var(--sans)}
+.switch{display:flex;justify-content:space-between;gap:14px;align-items:flex-start;padding:14px 0;border-bottom:1px solid var(--blush)}
+.switch:last-child{border-bottom:0}
+.onoff{display:inline-flex;flex:none;border:1.5px solid var(--ink);border-radius:999px;overflow:hidden;font:600 13px/1 var(--sans);white-space:nowrap}
+.onoff span{padding:9px 14px}
+.onoff .sel{background:var(--ink);color:var(--surface)}
+.tick{display:grid;grid-template-columns:34px 1fr;gap:8px;font-size:14px;padding:4px 0}
+.tick b{font:600 13px/1.5 var(--sans)}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+.link{font:600 13.5px/1.4 var(--sans);text-decoration:underline}
+.field{display:block;width:100%;padding:10px 12px;border-radius:12px;border:1.5px solid var(--blush);background:var(--surface);color:var(--ink);font:400 16px/1.45 var(--sans)}
+.field.area{white-space:pre-wrap;min-height:120px}
+.flabel{display:block;font:600 13px/1.4 var(--sans);color:var(--muted);margin:12px 0 4px}
+.state{font:600 13px/1.4 var(--sans)}
+.state.waiting{color:var(--waiting)}.state.done{color:var(--done)}.state.failed{color:var(--failed)}.state.idle{color:var(--soft)}
+/* Two ratings out of five: plain marks in the ink colour, with the number beside them. */
+.rate{display:flex;align-items:center;gap:8px;font:400 13px/1.2 var(--sans);color:var(--muted)}
+.rate b{font-weight:600;color:var(--ink);min-width:92px}
+.marks{display:inline-flex;gap:4px}
+.marks i{width:10px;height:10px;border-radius:50%;border:1.5px solid var(--ink);display:block}
+.marks i.f{background:var(--ink)}
+.rates{display:grid;gap:6px;margin-top:12px}
+.price{font:300 26px/1 var(--serif);letter-spacing:-.02em;white-space:nowrap}
+.head{display:flex;justify-content:space-between;gap:14px;align-items:flex-start}
+.addr{font:300 20px/1.2 var(--serif);letter-spacing:-.02em}
+.n{font:600 13px/1 var(--sans);color:var(--soft);margin-right:8px}
+.why1{margin-top:4px;font:400 13.5px/1.4 var(--sans);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grid{display:grid;gap:12px;margin-top:16px}
+table{width:100%;border-collapse:collapse;font:400 14px/1.4 var(--sans)}
+td{padding:7px 0;border-bottom:1px solid var(--blush);vertical-align:top}
+tr:last-child td{border-bottom:0}
+td.r{text-align:right;white-space:nowrap;padding-left:14px;font-variant-numeric:tabular-nums}
+tr.t td{font-weight:600}
+.bul{display:grid;gap:6px;margin-top:6px;padding-left:18px;list-style:disc;font-size:14px}
+.sec{margin-top:18px}
+.two{display:grid;gap:16px;margin-top:16px}
+.filters{display:flex;gap:8px;overflow-x:auto;margin-top:16px;padding-bottom:2px}
+.md h2{margin-top:22px;font:300 22px/1.2 var(--serif)}
+.md ul{list-style:disc;padding-left:20px;display:grid;gap:5px;margin-top:8px;font-size:15px}
+.md ul ul{margin-top:5px;color:var(--muted)}
+.side li{padding:10px 0;border-bottom:1px solid var(--blush);font-size:14px}
+.side li:last-child{border-bottom:0}
+.center{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px}
+@media (min-width:860px){
+  .wrap{padding:32px 28px 72px}
+  h1{font-size:44px}
+  .grid.c2{grid-template-columns:1fr 1fr}
+  .two{grid-template-columns:1.05fr 1fr;gap:28px}
+  .card{padding:20px 22px}
+  .split{display:grid;grid-template-columns:240px 1fr;gap:32px;align-items:start}
+}
+</style></head><body>
+<header class="bar"><div class="brand">The White House<span>Property</span></div><div class="who"><span class="name">client@fixture-client.example.test</span><span class="state waiting">Dry run: nothing is sent</span></div></header>
+
+<main class="wrap narrow">
+  <a class="link" href="#">All houses</a>
+  <h1 style="margin-top:12px">Settings.</h1>
+  <p class="lede">What may go without asking you first, your own limits, and which emails we send you. Everything is off until you turn it on.</p>
+
+  <div class="card" style="margin-top:16px">
+    <p class="label">Sending without asking</p>
+    <p class="small" style="margin-top:6px">When one of these is on, a new house that matches your rules is drafted and sent after a wait, with no yes from you. Each one is listed in your room and you can stop it during the wait.</p>
+    <div class="switch"><div><b>Enquiries to estate agents</b><p class="small" style="margin-top:2px">Can be turned on when every line below says Yes.</p>
+      <div class="tick"><b class="state done">Yes</b><span>Your mailbox is connected</span></div><div class="tick"><b class="state done">Yes</b><span>You have saved or confirmed the enquiry wording</span></div><div class="tick"><b class="state done">Yes</b><span>A daily limit is set (5 a day)</span></div><div class="tick"><b class="state done">Yes</b><span>Only to an agent's address that came with your list or that you typed</span></div></div><span class="onoff"><span class="sel">On</span><span>Off</span></span></div>
+    <div class="switch"><div><b>Viewing requests to estate agents</b><p class="small" style="margin-top:2px">Cannot be turned on yet.</p>
+      <div class="tick"><b class="state done">Yes</b><span>Your mailbox is connected</span></div><div class="tick"><b class="state failed">No</b><span>You have saved or confirmed the viewing wording (it still has a part in square brackets)</span></div><div class="tick"><b class="state done">Yes</b><span>A daily limit is set (5 a day)</span></div></div><span class="onoff"><span>On</span><span class="sel">Off</span></span></div>
+    <div class="switch"><div><b>Offers</b><p class="small" style="margin-top:2px">Never sent without your yes. There is no switch for this.</p></div><span class="state idle" style="white-space:nowrap">Always asks you</span></div>
+    <div class="switch"><div><b>Letters to owners</b><p class="small" style="margin-top:2px">Cannot be turned on yet. Every line must say Yes.</p>
+      <div class="tick"><b class="state failed">No</b><span>The privacy wording has been supplied</span></div><div class="tick"><b class="state failed">No</b><span>You have confirmed the letter wording</span></div><div class="tick"><b class="state failed">No</b><span>A post service and a title service are connected</span></div><div class="tick"><b class="state failed">No</b><span>You have set a daily limit for letters and a monthly limit for money</span></div><div class="tick"><b class="state failed">No</b><span>10 letters approved by hand, none cancelled or complained about (0 so far)</span></div></div><span class="onoff"><span>On</span><span class="sel">Off</span></span></div>
+  </div>
+
+  <div class="card" style="margin-top:12px">
+    <p class="label">Which houses, and the wait</p>
+    <div class="two" style="margin-top:4px;gap:10px">
+      <div><span class="flabel">Profit rating of at least</span><div class="field">4 of 5</div></div>
+      <div><span class="flabel">Only in these postcode areas (empty means any)</span><div class="field">ZZ1, ZZ2, ZZ4</div></div>
+    </div>
+    <span class="flabel">Wait before sending, so you can stop it</span>
+    <div class="field" style="max-width:220px">30 minutes</div>
+    <p class="small" style="margin-top:10px">Turning sending on never sends anything that was drafted before you turned it on.</p>
+  </div>
+
+  <div class="card" style="margin-top:12px">
+    <p class="label">Your limits</p>
+    <div class="two" style="margin-top:4px;gap:10px">
+      <div><span class="flabel">Emails to agents, a day</span><div class="field">5</div></div>
+      <div><span class="flabel">Letters, a day</span><div class="field" style="color:var(--soft)">Not set</div></div>
+    </div>
+    <span class="flabel">Money on titles and post, a month</span>
+    <div class="field" style="max-width:220px;color:var(--soft)">Not set</div>
+    <div class="row" style="margin-top:14px"><a class="pill k">Save</a></div>
+  </div>
+
+  <div class="card" style="margin-top:12px">
+    <p class="label">Emails we send you</p>
+    <p class="small" style="margin-top:6px">To client@fixture-client.example.test. A count and a link only: never an address or a figure.</p>
+    <div class="switch"><div><b>New houses have been added</b><p class="small" style="margin-top:2px">One email each time a list is loaded.</p></div><span class="onoff"><span class="sel">On</span><span>Off</span></span></div>
+    <div class="switch"><div><b>Something has waited for your yes</b><p class="small" style="margin-top:2px">After it has waited 4 hours.</p></div><span class="onoff"><span class="sel">On</span><span>Off</span></span></div>
+    <div class="switch"><div><b>What was sent without asking</b><p class="small" style="margin-top:2px">Once a day, if anything was.</p></div><span class="onoff"><span class="sel">On</span><span>Off</span></span></div>
+    <div class="switch"><div><b>Your Friday summary is ready</b><p class="small" style="margin-top:2px">Fridays at 8am.</p></div><span class="onoff"><span>On</span><span class="sel">Off</span></span></div>
+  </div>
+
+  <div class="card" style="margin-top:12px">
+    <p class="label">Stop everything</p>
+    <p style="margin-top:6px;font-size:14px">Stops every email and letter at once, whatever is switched on above. You or we can press it. Only we can start things again.</p>
+    <div class="row" style="margin-top:12px"><a class="pill">Stop everything now</a></div>
+  </div>
+</main>
+</body></html>
