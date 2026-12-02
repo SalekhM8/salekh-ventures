@@ -16,7 +16,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { createServer as netServer } from "node:net";
@@ -90,6 +91,8 @@ async function main() {
   const listening = /listening on 127\.0\.0\.1:\d+ \(API v1 on\)/;
   await start(process.execPath, ["dist/index.js"], runnerEnv(OWNER, ownerPort, { WH_ROLE: "standby", DIRECT_READ: "off", WH_USD_TO_GBP: "0.8" }), RUNNER, listening);
   const clientRunner = await start(process.execPath, ["dist/index.js"], runnerEnv(CLIENT, clientPort, {
+    // Started where nothing of the owner's sits beside it, as in the client's image (it refuses to start otherwise).
+    WH_ROOT: mkdtempSync(path.join(tmpdir(), "wh-client-root-")),
     WH_TENANT_PROFILE: "property-client", WH_REQUIRE_MEMBER: "1", WH_TENANT_SLUG: CLIENT.slug, WH_TENANT_NAME: "E2E Client", WH_CLIENT_NAME: "E2E Client", WH_CLIENT_EMAIL: NEWCOMER,
   }), RUNNER, listening);
   assert.ok(clientRunner.lines.some((l) => l.startsWith("property: DRY RUN")));
@@ -194,6 +197,17 @@ async function main() {
   assert.deepEqual(counts, { actions: 0, yeses: 2, decisions: 2 });
   step("in dry run: two houses marked, an enquiry and a letter drafted and approved (2 yeses recorded, 0 actions carried out, nothing sent), a PDF made");
 
+  // 5b. The client's own wording: read, changed by the client alone, and shown on its page. The list's reasons are on the sheet.
+  const templates = (await api(client.cookie, "GET", "v1/property/templates")).json.templates;
+  assert.deepEqual(templates.map((t) => t.kind), ["enquire", "viewing", "offer", "letter", "contact"]);
+  assert.equal((await api(client.cookie, "POST", "v1/property/templates/contact", { body: "Telephone 07000 000000" })).status, 200);
+  assert.equal((await api(client.cookie, "POST", "v1/property/templates/offer", { subject: "Offer", body: "I offer {{offer_figure}} for {{address}}." })).status, 422, "an offer template without 'subject to contract' is refused");
+  assert.equal((await api(ownerThere, "POST", "v1/property/templates/enquire", { subject: "x", body: "y" })).status, 404, "the wording is the client's to change, not the owner's");
+  assert.equal((await api(client.cookie, "POST", "v1/property/templates/letter/preview", {})).json.preview.body.endsWith("Yours sincerely,\n\nE2E Client\nTelephone 07000 000000"), true);
+  assert.match((await http(client.cookie, "GET", "/house/property/templates")).text, /Your wording/);
+  assert.equal((await api(client.cookie, "GET", `v1/property/houses/${on[0].id}`)).json.house.sheet.why.length, 3);
+  step("the client read and changed their own wording through the site (a broken offer template is refused; the owner cannot change it)");
+
   // 6. Isolation: the client's session reaches nothing of the owner's, by the site.
   const ownerEventsBefore = (await asAdmin(OWNER.database, (c) => c.query("select coalesce(max(seq), 0)::int as n from events"))).rows[0].n;
   for (const route of ["v1/house", "v1/accounts", "v1/instructions", "v1/rooms/roots:data/approvals", "v1/rooms/salekh-ventures:outreach/followups", "v1/property/decisions"]) {
@@ -249,9 +263,37 @@ async function main() {
     await shoot("running-07-passed", `/house/property?house=${on[3].id}`, client.cookie, [2300, 1500]);
     await shoot("running-08-owner-sign-ups", "/house/accounts", owner, [900, 800]);
     await shoot("running-09-owner-in-client-room", "/house/property", ownerThere, [1500, 1300]);
+    await shoot("running-10-templates", "/house/property/templates", client.cookie, [1500, 1250]);
     proxy.close();
     step(`screenshots of the running pages written to ${path.relative(ROOT, SHOTS)}`);
   }
+
+  // 7b. The pre-flight script, against these runners and this site: every line passes; with the two tokens the wrong
+  // way round it fails and says so; and neither run prints a token, the secret or a session.
+  const preflight = (over = {}) => new Promise((resolve) => {
+    const child = spawn(process.execPath, [path.join(HERE, "preflight.mjs")], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], env: {
+      PATH: process.env.PATH ?? "", PREFLIGHT_SITE_URL: SITE, PREFLIGHT_OWNER_RUNNER_URL: `http://127.0.0.1:${ownerPort}`, PREFLIGHT_CLIENT_RUNNER_URL: `http://127.0.0.1:${clientPort}`,
+      PREFLIGHT_OWNER_TOKEN: OWNER.token, PREFLIGHT_CLIENT_TOKEN: CLIENT.token, PREFLIGHT_SESSION_SECRET: SECRET,
+      PREFLIGHT_CLIENT_EMAIL: NEWCOMER, PREFLIGHT_CLIENT_TENANT: CLIENT.slug, PREFLIGHT_CLIENT_MEMBER: made.members.client, ...over,
+    } });
+    let out = "";
+    child.stdout.on("data", (c) => { out += c; });
+    child.stderr.on("data", (c) => { out += c; });
+    child.on("exit", (code) => resolve({ code, out }));
+  });
+  const good = await preflight();
+  assert.equal(good.code, 0, good.out);
+  assert.match(good.out, /\n\d+ passed, 0 failed\. Ready to invite the client\./);
+  assert.ok(!/^FAIL/m.test(good.out) && (good.out.match(/^PASS/gm) ?? []).length >= 14, good.out);
+  const crossed = await preflight({ PREFLIGHT_OWNER_TOKEN: CLIENT.token, PREFLIGHT_CLIENT_TOKEN: OWNER.token });
+  assert.equal(crossed.code, 1);
+  assert.match(crossed.out, /^FAIL {2}the client's runner refuses the owner's token/m);
+  assert.match(crossed.out, /Do not invite the client until every line passes\./);
+  for (const run of [good, crossed]) for (const secret of [OWNER.token, CLIENT.token, SECRET, client.cookie]) assert.ok(!run.out.includes(secret), "a secret was printed");
+  const leftover = (await api(owner, "GET", "v1/accounts")).json.accounts.filter((a) => a.email.endsWith("@preflight.invalid"));
+  assert.ok(leftover.length >= 1 && leftover.every((a) => a.status === "revoked"), "the throwaway sign-up was revoked again");
+  assert.equal((await asAdmin(CLIENT.database, (c) => c.query("select count(*)::int as n from approvals"))).rows[0].n, 2, "the pre-flight changed nothing in the client's database");
+  step(`the pre-flight script: ${(good.out.match(/^PASS/gm) ?? []).length} lines pass against these runners and this site; with the tokens crossed it fails and says so; no secret is printed`);
 
   // 8. Revoking works at once (done last, so the pictures above show the room in use).
   assert.equal((await api(owner, "POST", `v1/accounts/${asked[0].id}/revoke`, {})).status, 200);
