@@ -24,7 +24,8 @@
     "suppress": "node dist/outreach/admin-cli.js suppress",
     "outreach-settings": "node dist/outreach/admin-cli.js settings",
     "tickets": "node dist/chief/tickets-cli.js",
-    "mail-consent": "node dist/mail-consent.js"
+    "mail-consent": "node dist/mail-consent.js",
+    "import-leads": "node dist/import-leads.js"
   },
   "devDependencies": {
     "@types/mailparser": "3.9.0",

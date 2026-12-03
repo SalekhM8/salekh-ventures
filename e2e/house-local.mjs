@@ -10,6 +10,11 @@
 //
 //   DATABASE_URL=postgres://<superuser of a server you can throw away> node e2e/house-local.mjs [screenshot dir]
 //
+// The leads are loaded by the runner's own script (npm run import-leads), 2,000 at a time. They are made-up ones
+// unless E2E_LEADS_FILE names a real leads file, which is then loaded WHOLE into the throwaway database and the
+// runner's counts are held against the file (and against E2E_LEADS_SUMMARY, the list maker's own summary, if given).
+// A real file's addresses are in the screenshots: keep those out of the repository.
+//
 // The one thing it cannot do is receive an email. Where the site would email a sign-in link, the link is made here
 // with the same code and the same (made-up) secret, and then opened on the real site.
 // EVERY NAME, ADDRESS, TOKEN AND SECRET HERE IS MADE UP FOR THE RUN.
@@ -25,6 +30,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "../white-house/runner/node_modules/pg/lib/index.js";
 import { bootstrap } from "../white-house/runner/dist/bootstrap.js";
+import { fixtureLeads } from "../white-house/runner/test/property-helpers.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..");
@@ -256,6 +262,104 @@ async function main() {
   assert.ok(notices.length >= 1 && notices.every((n) => n.outcome === "no_sender" || n.outcome === "switched_off"), JSON.stringify(notices));
   step("the client's settings (nothing can go without asking in dry run; no switch for an offer), the weekly summary, and stopping everything (only the owner starts it again)");
 
+  // 5d. Leads: loaded by the runner's own script in pieces, read through the site, and worked like houses.
+  const leadsFile = process.env.E2E_LEADS_FILE ? path.resolve(process.env.E2E_LEADS_FILE) : path.join(mkdtempSync(path.join(tmpdir(), "wh-e2e-leads-")), "leads.json");
+  if (!process.env.E2E_LEADS_FILE) writeFileSync(leadsFile, JSON.stringify(fixtureLeads(2600)));
+  const fileLeads = JSON.parse(readFileSync(leadsFile, "utf8"));
+  const importLeads = (args, token = CLIENT.token) => new Promise((resolve) => {
+    const child = spawn(process.execPath, ["dist/import-leads.js", "--file", leadsFile, "--version", "e2e-leads-v1", "--member", made.members.owner, ...args], { cwd: RUNNER, stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH ?? "", WH_API_TOKEN: token } });
+    let out = "";
+    child.stdout.on("data", (c) => { out += c; });
+    child.stderr.on("data", (c) => { out += c; });
+    child.on("exit", (code) => resolve({ code, out }));
+  });
+  // It will not send anything anywhere but this machine unless it is told to, and then only over https.
+  const elsewhere = await importLeads(["--url", "https://runner.example.test"]);
+  assert.deepEqual([elsewhere.code, /that address is not this machine\. Nothing was sent\./.test(elsewhere.out)], [1, true], elsewhere.out);
+  assert.equal((await importLeads(["--url", "http://runner.example.test", "--allow-remote"])).code, 1, "never over plain http to somewhere else");
+  const wrongToken = await importLeads(["--url", `http://127.0.0.1:${clientPort}`], OWNER.token);
+  assert.deepEqual([wrongToken.code, /the runner answered 401/.test(wrongToken.out)], [1, true], wrongToken.out);
+  assert.equal((await api(client.cookie, "GET", "v1/property/leads/counts")).json.counts.total, 0, "none of those stored a lead");
+  const loaded = await importLeads(["--url", `http://127.0.0.1:${clientPort}`]);
+  assert.equal(loaded.code, 0, loaded.out);
+  assert.match(loaded.out, /The counts match the file\./);
+  assert.equal((loaded.out.match(/^leads \d+ to \d+:/gm) ?? []).length, Math.ceil(fileLeads.length / 2000), "2,000 to a call");
+  for (const secret of [CLIENT.token, OWNER.token]) assert.ok(!loaded.out.includes(secret) && !wrongToken.out.includes(secret), "a token was printed");
+  // The counts, through the site, against the file itself (and the list maker's own summary of it, when given).
+  const leadCounts = (await api(client.cookie, "GET", "v1/property/leads/counts")).json.counts;
+  const cellsOf = (rows) => { const m = {}; for (const l of rows) { const k = `${l.market} sell ${l.sell_rating} profit ${l.profit_rating}`; m[k] = (m[k] ?? 0) + 1; } return m; };
+  const held = Object.fromEntries(leadCounts.cells.map((c) => [`${c.market} sell ${c.sell} profit ${c.profit}`, c.n]));
+  assert.deepEqual(held, cellsOf(fileLeads));
+  assert.deepEqual([leadCounts.total, leadCounts.markets.on, leadCounts.markets.off, leadCounts.offList, leadCounts.version], [fileLeads.length, fileLeads.filter((l) => l.market === "on").length, fileLeads.filter((l) => l.market === "off").length, 0, { label: "e2e-leads-v1", complete: true, at: leadCounts.version.at }]);
+  const nextOf = {}; for (const l of fileLeads) nextOf[l.next] = (nextOf[l.next] ?? 0) + 1;
+  assert.deepEqual(Object.fromEntries(leadCounts.next.map((x) => [x.next, x.n])), nextOf);
+  if (process.env.E2E_LEADS_SUMMARY) {
+    const summaryOf = JSON.parse(readFileSync(path.resolve(process.env.E2E_LEADS_SUMMARY), "utf8"));
+    assert.deepEqual([leadCounts.total, leadCounts.markets.on, leadCounts.markets.off, held], [summaryOf.leads, summaryOf.for_sale, summaryOf.not_for_sale, summaryOf.by_rating], "the runner's counts are the list maker's own");
+  }
+  step(`leads: ${fileLeads.length} loaded by the runner's script in ${Math.ceil(fileLeads.length / 2000)} calls and marked complete; every count the site gives (${leadCounts.cells.length} pairs of ratings, ${leadCounts.next.length} next steps) is the file's${process.env.E2E_LEADS_SUMMARY ? " and the list maker's summary's" : ""}; the script refuses any address but this machine`);
+
+  // The leads are read a page at a time through the site, with filters; loading them is not the site's to do at all.
+  const page1 = (await api(client.cookie, "GET", "v1/property/leads")).json;
+  assert.deepEqual([page1.total, page1.leads.length, page1.per, page1.leads[0].rank, page1.pages], [fileLeads.length, 50, 50, 1, Math.ceil(fileLeads.length / 50)]);
+  const offLeads = (await api(client.cookie, "GET", "v1/property/leads?market=off&sell=3&per=200")).json;
+  assert.deepEqual([offLeads.total, offLeads.leads.every((l) => l.market === "off" && l.sellRating >= 3)], [fileLeads.filter((l) => l.market === "off" && l.sell_rating >= 3).length, true]);
+  const onLeads = (await api(client.cookie, "GET", "v1/property/leads?market=on")).json.leads;
+  assert.equal((await api(ownerThere, "GET", "v1/property/leads?profit_is=4&market=off")).json.total, fileLeads.filter((l) => l.market === "off" && l.profit_rating === 4).length);
+  for (const who of [client.cookie, ownerThere]) assert.equal((await api(who, "POST", "v1/property/leads/import", { version: "x", leads: [] })).status, 404);
+  assert.equal((await api(client.cookie, "GET", "v1/property/leads?owner=someone")).status, 404, "a filter that is not one is not passed on");
+  assert.equal((await api(client.cookie, "GET", "v1/property/houses")).json.houses.length, 18, "the short list is still the 18 houses with a sheet");
+  // A lead takes what a house takes.
+  const [leadA, leadB, leadC] = offLeads.leads;
+  const openedLead = (await api(client.cookie, "GET", `v1/property/houses/${leadA.id}`)).json.house;
+  assert.deepEqual([openedLead.sheet, openedLead.lead.sell_rating, typeof openedLead.lead.sell_basis, openedLead.onList], [null, leadA.sellRating, "string", true]);
+  assert.equal((await api(client.cookie, "POST", `v1/property/houses/${leadA.id}/decision`, { decision: "interested" })).status, 200);
+  assert.equal((await api(client.cookie, "POST", `v1/property/houses/${leadB.id}/decision`, { decision: "pass", reason: "Too close to the main road." })).status, 200);
+  assert.equal((await api(client.cookie, "POST", `v1/property/houses/${leadA.id}/viewings`, { at: inDays(5), how: "owner" })).status, 200);
+  assert.equal((await api(client.cookie, "GET", "v1/property/houses")).json.comingUp.viewings.some((v) => v.propertyId === leadA.id), true);
+  const enquiry = (await api(client.cookie, "POST", `v1/property/houses/${onLeads[0].id}/messages`, { kind: "enquire", to: { email: "sales@e2e-agents.example.test" } })).json;
+  assert.equal(enquiry.message.status, "waiting_for_you");
+  assert.equal((await api(client.cookie, "POST", `v1/property/houses/${onLeads[0].id}/messages`, { kind: "offer", offerAmount: 90000 })).json.reason, "offer_needs_a_sheet");
+  // A letter to "The Owner" at the lead's own address, once the client's letter has no part left to fill in.
+  assert.equal((await api(client.cookie, "POST", "v1/property/letter-batches", { n: 3, filter: {} })).json.reason, "letter_not_ready");
+  assert.equal((await api(client.cookie, "POST", "v1/property/templates/letter", { body: "Dear {{owner_name}},\n\nI am writing to ask whether you would consider selling {{address}}.\n\nI buy houses in this area to do up, and I can move quickly. If you would ever think of selling, I would be glad to hear from you." })).status, 200);
+  const toOwner = (await api(client.cookie, "POST", `v1/property/houses/${leadA.id}/letters`, { toTheOwner: true })).json;
+  assert.deepEqual([toOwner.letter.status, toOwner.letter.ownerName, toOwner.letter.ownerAddress, toOwner.letter.toTheOwner], ["waiting_for_you", "The Owner", `${leadA.address}\n${leadA.postcode}`, true]);
+  assert.match(toOwner.letter.body, /^Dear Owner,/);
+  assert.equal((await api(client.cookie, "POST", `v1/property/houses/${leadB.id}/letters`, { toTheOwner: true })).json.reason, "house_passed");
+  assert.equal((await api(client.cookie, "POST", `v1/property/houses/${onLeads[0].id}/letters`, { toTheOwner: true })).json.reason, "on_the_market");
+  step("leads through the site: a page of 50 in rank order, filters, a lead opened; interested, pass, a viewing, an enquiry to an agent and a letter to The Owner, each by the same routes as a house");
+
+  // Letters prepared together: the count, the first three in full and the wording are shown; one yes, the client's, covers them.
+  const before = (await asAdmin(CLIENT.database, (c) => c.query("select (select count(*)::int from approvals) as approvals, (select count(*)::int from actions) as actions"))).rows[0];
+  const batch = (await api(ownerThere, "POST", "v1/property/letter-batches", { n: 12, filter: { sell: "3" } })).json.batch;
+  assert.deepEqual([batch.count, batch.prepared, batch.first.length, batch.first.every((l) => l.recipient[0] === "The Owner" && /^Dear Owner,/.test(l.body)), batch.mode], [12, 12, 3, true, "dry_run"]);
+  assert.ok(!batch.first.some((l) => l.propertyId === leadA.id || l.propertyId === leadB.id), "not a lead already written to, nor one passed on");
+  assert.equal(batch.first[0].propertyId, leadC.id, "the best-ranked that are left, in order");
+  assert.equal((await api(ownerThere, "POST", `v1/property/letter-batches/${batch.id}/decision`, { decision: "send", shownHash: batch.shownHash })).status, 404, "the yes is the client's alone");
+  assert.equal((await api(client.cookie, "POST", `v1/property/letter-batches/${batch.id}/decision`, { decision: "send", shownHash: "0".repeat(64) })).json.reason, "not_what_was_shown");
+  const shown = (await api(client.cookie, "GET", `v1/property/letter-batches/${batch.id}`)).json.batch;
+  const yesToAll = (await api(client.cookie, "POST", `v1/property/letter-batches/${batch.id}/decision`, { decision: "send", shownHash: shown.shownHash })).json;
+  assert.deepEqual([yesToAll.result.yes, yesToAll.result.approvedNotSent, yesToAll.result.posted, yesToAll.result.refused, yesToAll.batch.count, yesToAll.batch.standing.approvedNotSent], [12, 12, 0, 0, 0, 12]);
+  const afterBatch = (await asAdmin(CLIENT.database, (c) => c.query("select (select count(*)::int from approvals) as approvals, (select count(*)::int from approvals where status = 'approved' and consumed_at is not null) as yeses, (select count(*)::int from actions) as actions, (select count(*)::int from property_letters where status in ('sent', 'sending')) as posted"))).rows[0];
+  assert.deepEqual([afterBatch.approvals - before.approvals, afterBatch.actions, afterBatch.posted], [12, 0, 0], "an approval for each letter, each with its own yes; in dry run nothing was carried out or posted");
+  // A second batch, left waiting for its yes, so that the screen can be looked at.
+  const waitingBatch = (await api(client.cookie, "POST", "v1/property/letter-batches", { n: 5, filter: { sell: "3" } })).json.batch;
+  assert.deepEqual([waitingBatch.count, waitingBatch.first.some((l) => batch.first.some((b) => b.propertyId === l.propertyId))], [5, false]);
+  step("letters prepared together through the site: 12 to The Owner, the first three shown in full with the wording; a yes for anything but what was shown is refused; the client's one yes recorded on all 12 (dry run: nothing posted)");
+
+  // The summary, written again now that there are leads.
+  assert.equal((await api(ownerThere, "POST", `v1/rooms/${CLIENT.slug}-property:property/run`, {})).status, 202);
+  for (let i = 0; i < 40 && summaries.length < 2; i += 1) {
+    await new Promise((r) => setTimeout(r, 250));
+    summaries = (await api(client.cookie, "GET", "v1/property/summaries")).json.summaries;
+  }
+  assert.equal(summaries.length, 2);
+  const withLeads = (await api(client.cookie, "GET", `v1/outputs/${summaries[0].id}`)).json.body;
+  assert.match(withLeads, new RegExp(`## Leads\\n\\n- On your list: ${fileLeads.length.toLocaleString("en-GB")} \\(`));
+  assert.match(withLeads, /## Letters to owners\n\n- Prepared: 19\n- Approved: 13\n- Posted: 0\n/);
+  step("the weekly summary now counts the leads by rating, and the letters prepared, approved and posted");
+
   // 6. Isolation: the client's session reaches nothing of the owner's, by the site.
   const ownerEventsBefore = (await asAdmin(OWNER.database, (c) => c.query("select coalesce(max(seq), 0)::int as n from events"))).rows[0].n;
   for (const route of ["v1/house", "v1/accounts", "v1/instructions", "v1/rooms/roots:data/approvals", "v1/rooms/salekh-ventures:outreach/followups", "v1/property/decisions"]) {
@@ -304,7 +408,7 @@ async function main() {
     };
     await shoot("running-01-sign-in", "/house/sign-in", null, [760, 800]);
     await shoot("running-02-pending", "/house/pending", pending.cookie, [620, 700]);
-    await shoot("running-03-houses", "/house/property", client.cookie, [3300, 1750]);
+    await shoot("running-03-houses", "/house/property?list=short", client.cookie, [3300, 1750]);
     await shoot("running-04-deal-sheet-on-market", `/house/property?house=${on[0].id}`, client.cookie, [3100, 2250]);
     await shoot("running-05-deal-sheet-off-market", `/house/property?house=${off[0].id}`, client.cookie, [3600, 2500]);
     await shoot("running-06-offer-draft", `/house/property?house=${on[4].id}`, client.cookie, [3100, 2300]);
@@ -313,7 +417,12 @@ async function main() {
     await shoot("running-09-owner-in-client-room", "/house/property", ownerThere, [1500, 1300]);
     await shoot("running-10-templates", "/house/property/templates", client.cookie, [1500, 1250]);
     await shoot("running-11-settings", "/house/property/settings", client.cookie, [3700, 2500]);
-    await shoot("running-12-weekly-summary", "/house/property/summary", client.cookie, [1900, 1250]);
+    await shoot("running-12-weekly-summary", "/house/property/summary", client.cookie, [2600, 1700]);
+    await shoot("running-13-leads", "/house/property", client.cookie, [5200, 2600]);
+    await shoot("running-14-lead-not-for-sale", `/house/property?house=${leadA.id}`, client.cookie, [3800, 2300]);
+    await shoot("running-15-lead-for-sale", `/house/property?house=${onLeads[0].id}`, client.cookie, [3200, 2100]);
+    await shoot("running-16-letters-prepared-together", `/house/property?batch=${waitingBatch.id}`, client.cookie, [6200, 3400]);
+    await shoot("running-17-owner-in-client-leads", "/house/property", ownerThere, [3000, 1800]);
     proxy.close();
     step(`screenshots of the running pages written to ${path.relative(ROOT, SHOTS)}`);
   }
@@ -331,6 +440,7 @@ async function main() {
     child.stderr.on("data", (c) => { out += c; });
     child.on("exit", (code) => resolve({ code, out }));
   });
+  const approvalsBeforePreflight = (await asAdmin(CLIENT.database, (c) => c.query("select count(*)::int as n from approvals"))).rows[0].n;
   const good = await preflight();
   assert.equal(good.code, 0, good.out);
   assert.match(good.out, /\n\d+ passed, 0 failed\. Ready to invite the client\./);
@@ -342,7 +452,7 @@ async function main() {
   for (const run of [good, crossed]) for (const secret of [OWNER.token, CLIENT.token, SECRET, client.cookie]) assert.ok(!run.out.includes(secret), "a secret was printed");
   const leftover = (await api(owner, "GET", "v1/accounts")).json.accounts.filter((a) => a.email.endsWith("@preflight.invalid"));
   assert.ok(leftover.length >= 1 && leftover.every((a) => a.status === "revoked"), "the throwaway sign-up was revoked again");
-  assert.equal((await asAdmin(CLIENT.database, (c) => c.query("select count(*)::int as n from approvals"))).rows[0].n, 2, "the pre-flight changed nothing in the client's database");
+  assert.equal((await asAdmin(CLIENT.database, (c) => c.query("select count(*)::int as n from approvals"))).rows[0].n, approvalsBeforePreflight, "the pre-flight changed nothing in the client's database");
   step(`the pre-flight script: ${(good.out.match(/^PASS/gm) ?? []).length} lines pass against these runners and this site; with the tokens crossed it fails and says so; no secret is printed`);
 
   // 8. Revoking works at once (done last, so the pictures above show the room in use).
