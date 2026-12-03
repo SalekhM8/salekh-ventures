@@ -102,7 +102,7 @@ test("the weekly summary: written by plain code on Friday morning from the room'
   const clock = makeClock(new Date("2026-11-30T10:00:00Z")); // a Monday
   const s = await db.serve(client, { clock });
   const { on, off } = await db.withHouses(s);
-  // The week: one house marked interested, one passed on with a reason, an enquiry approved (dry run), a viewing left waiting, a letter approved (dry run).
+  // The week: one house marked interested, one passed on with a reason, an enquiry approved (dry run), a viewing left waiting, a letter approved (dry run), a viewing booked.
   await s.call("POST", `/v1/property/houses/${on[0].id}/decision`, { decision: "interested" });
   clock.advance(60_000);
   await s.call("POST", `/v1/property/houses/${on[1].id}/decision`, { decision: "pass", reason: "Fixture reason: too far from the others" });
@@ -113,6 +113,8 @@ test("the weekly summary: written by plain code on Friday morning from the room'
   const drafted = (await s.call("POST", `/v1/property/houses/${off[0].id}/letters`, OWNER)).body.letter;
   const letter = (await s.call("POST", `/v1/property/letters/${drafted.id}`, { body: filled(drafted.body) })).body.letter;
   await s.call("POST", `/v1/property/letters/${letter.id}/decision`, { decision: "send", payloadHash: letter.payloadHash });
+  // And one viewing, confirmed by the agent for Saturday.
+  assert.equal((await s.call("POST", `/v1/property/houses/${on[0].id}/viewings`, { at: "2026-12-05T10:30:00Z", how: "agent" })).status, 200);
 
   const scheduler = createScheduler({ db: client.gatewayDb, tenantId: client.tenantId, now: clock.now, startRun: (roomId) => s.runtime.runScheduled(roomId) }); // as index.ts wires it
   const at = async (iso) => { clock.advance(new Date(iso).getTime() - clock.now().getTime()); const r = await scheduler.tick(); await s.runtime.idle(); return r.map((x) => x.outcome); };
@@ -131,6 +133,15 @@ test("the weekly summary: written by plain code on Friday morning from the room'
     "Covers Friday 27 November to Friday 4 December 2026. Written by plain code from this room's own records.",
     "",
     "**Dry run.** Nothing was sent or posted this week. Where you said yes, the yes was recorded and that is all.",
+    "",
+    "## Viewings",
+    "",
+    "- Booked this week: 1",
+    "- Booked in the last 30 days: 1",
+    "- Booked in total: 1",
+    "- Done so far: 0",
+    "- Coming up: 1",
+    "  - 1 Fixture Alder Row, ZZ1 1ZZ, Saturday 5 December at 10:30",
     "",
     "## Houses",
     "",

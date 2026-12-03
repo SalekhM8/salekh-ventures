@@ -14,17 +14,19 @@ import { createNotices } from "./notices.js";
 import { AGENT_EMAIL_ACTION, createMessages, setAsideMessages, type MessageView } from "./messages.js";
 import { createTemplates } from "./template-store.js";
 import { LETTER_WORDING_KEY, MAX_PRIVACY_CHARS } from "./templates.js";
+import { createViewings, viewingsByHouse, type ViewingView } from "./viewings.js";
 import { gatherWeekly, renderWeekly, weeklyTitle } from "./weekly.js";
 
 /**
  * The Property room as the API sees it: the client's houses, what the client decided about each, the emails and
- * letters drafted for them, and the weekly summary. Everything here is for ONE tenant with ONE Property floor.
+ * letters drafted for them, the viewings recorded for them, and the weekly summary. Everything here is for ONE tenant with ONE Property floor.
  * A tenant with no Property floor (the owner's own house) has none of it: every call answers 404.
  *
  * Who may do what, on a client's tenant:
  *   the client (may approve)  everything about their own houses: decide, draft, edit, say yes
- *   the owner                 import the list, read everything, prepare drafts, type an agent's details, set the
- *                             letter wording, read the decisions back. Never decides for the client, never says yes
+ *   the owner                 import the list, read everything, prepare drafts, type an agent's details, record a
+ *                             viewing, set the letter wording, read the decisions back. Never decides for the
+ *                             client, never says yes
  *   a viewer                  reads
  */
 
@@ -46,15 +48,17 @@ export interface HouseView {
   decision: DecisionView | null;
   /** What is in hand for this house: drafts, things waiting for a yes, things approved and not yet gone. */
   open: { type: "email" | "letter"; id: string; kind: string | null; status: string }[];
+  /** Every viewing recorded for this house, in the order they happen. */
+  viewings: ViewingView[];
 }
 
 export interface DecisionView { decision: "interested" | "pass"; reason: string | null; at: string }
 
-const viewHouse = (row: Row, decision: DecisionView | null, open: HouseView["open"]): HouseView => ({
+const viewHouse = (row: Row, decision: DecisionView | null, open: HouseView["open"], viewings: ViewingView[]): HouseView => ({
   id: row.property_id, address: row.address, postcode: row.postcode, market: row.market, price: Number(row.price), priceKind: row.price_kind,
   listingUrl: row.listing_url ?? null,
   agent: row.agent_email ? { name: row.agent_name ?? null, email: row.agent_email, source: row.agent_source } : null,
-  listVersion: row.list_version, sheet: row.sheet, decision, open,
+  listVersion: row.list_version, sheet: row.sheet, decision, open, viewings,
 });
 
 const MAX_REASON = 1000;
@@ -70,6 +74,7 @@ export function createProperty(deps: PropertyDeps) {
   const letters = createLetters(deps);
   const templates = createTemplates(deps);
   const auto = createAuto(deps);
+  const viewings = createViewings(deps);
   const notices = createNotices(deps);
   const floor = () => tx(propertyFloor);
 
@@ -145,9 +150,10 @@ export function createProperty(deps: PropertyDeps) {
         "select distinct on (property_id) property_id, decision, reason, created_at from property_decisions where business_id = $1 order by property_id, created_at desc, property_decision_id desc", [e.floor.businessId]);
       for (const d of decided.rows) latest.set(d.property_id, { decision: d.decision, reason: d.reason ?? null, at: (d.created_at as Date).toISOString() });
       const open = await openItems(t, e.floor.businessId);
+      const viewed = await viewingsByHouse(t, e.floor.businessId);
       return {
         status: 200 as const,
-        houses: rows.map((r) => viewHouse(r, latest.get(r.property_id) ?? null, open.get(r.property_id) ?? [])),
+        houses: rows.map((r) => viewHouse(r, latest.get(r.property_id) ?? null, open.get(r.property_id) ?? [], viewed.get(r.property_id) ?? [])),
         ratingsNote: (((await readCurrent(t, { businessId: e.floor.businessId, kind: "setting", key: RATINGS_NOTE_KEY }))?.value as { note?: string | null } | undefined)?.note) ?? null,
         mode: deps.mode,
         mailbox: { connected: deps.mailbox !== null, address: deps.mailbox?.address ?? null },
@@ -157,7 +163,7 @@ export function createProperty(deps: PropertyDeps) {
     });
   }
 
-  /** One house: its sheet, every decision on it, and every email and letter drafted for it. Personal data, on purpose. */
+  /** One house: its sheet, every decision on it, its viewings, and every email and letter drafted for it. Personal data, on purpose. */
   async function house(id: string): Promise<Answer<{ house: HouseView; decisions: DecisionView[]; messages: MessageView[]; letters: LetterView[] }>> {
     const e = await enter();
     if (!e.ok) return e.answer;
@@ -171,7 +177,8 @@ export function createProperty(deps: PropertyDeps) {
         .map((d): DecisionView => ({ decision: d.decision, reason: d.reason ?? null, at: (d.created_at as Date).toISOString() }));
       const open = (await openItems(t, e.floor.businessId)).get(id) ?? [];
       const supplied = (await privacyWording(t, e.floor.businessId)) !== null;
-      return { status: 200 as const, house: viewHouse(row, decisions[0] ?? null, open), decisions, messages: await messages.list(t, id), letters: await letters.list(t, id, supplied) };
+      const viewed = (await viewingsByHouse(t, e.floor.businessId)).get(id) ?? [];
+      return { status: 200 as const, house: viewHouse(row, decisions[0] ?? null, open, viewed), decisions, messages: await messages.list(t, id), letters: await letters.list(t, id, supplied) };
     });
   }
 
@@ -378,7 +385,7 @@ export function createProperty(deps: PropertyDeps) {
     createMessage: guarded(messages.create), editMessage: guarded(messages.edit), decideMessage: guarded(messages.decide),
     listTemplates: guarded(templates.list), getTemplate: guarded(templates.get), saveTemplate: guarded(templates.save), resetTemplate: guarded(templates.reset), previewTemplate: guarded(templates.preview),
     createLetter: guarded(letters.create), editLetter: guarded(letters.edit), decideLetter: guarded(letters.decide), letterPdf: guarded(letters.pdf),
-
+    recordViewing: guarded(viewings.record), setViewingStatus: guarded(viewings.setStatus),
   };
 }
 

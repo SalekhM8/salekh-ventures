@@ -51,7 +51,9 @@ const OWNER_HOUSE: Rule[] = [
 const PROPERTY_SHARED: Rule[] = [
   rule("GET", "v1/property/houses"),
   rule("GET", `v1/property/houses/${ID}`),
-  rule("POST", `v1/property/houses/${ID}/(agent|messages|letters)`),
+  rule("POST", `v1/property/houses/${ID}/(agent|messages|letters|viewings)`),
+  // A viewing is a record, not a yes: written down, and marked done or cancelled, by either.
+  rule("POST", `v1/property/viewings/${ID}`),
   rule("POST", `v1/property/messages/${ID}`),
   rule("POST", `v1/property/letters/${ID}`),
   rule("GET", `v1/property/letters/${ID}/pdf`),

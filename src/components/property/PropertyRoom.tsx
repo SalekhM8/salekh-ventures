@@ -1,7 +1,7 @@
 "use client";
 
-/* The Property room: a client's houses, the deal sheet for each, Interested or Pass, and the drafts of emails and
-   letters with their yes. Built to the static designs in white-house/design/property, class for class.
+/* The Property room: a client's houses, the deal sheet for each, Interested or Pass, the drafts of emails and
+   letters with their yes, and a record of the viewings booked. Built to the static designs in white-house/design/property, class for class.
 
    Everything is read from, and done through, the site's own proxy (/api/house/...), which adds who is signed in on
    the server. Nothing here can send anything by itself: a yes is recorded by the runner, and in dry run that is all. */
@@ -12,10 +12,13 @@ type Role = "client" | "owner";
 interface Play { name: string; value: number; value_note: string; numbers: { price: number; stamp_duty: number; legal: number; works: number; selling: number; all_in: number }; profit: number; max_price: number; break_even: number; tested: string }
 interface Sheet { fa: number | null; type: string; worth_now: number; worth_note: string; plays: Play[]; best: string; checks: string[]; street_sales: [string, string, number][]; sell_rating?: number; profit_rating?: number; why?: string[]; max_at?: { label: string; per_m2: number; works: number; max_price: number }[] }
 interface Decision { decision: "interested" | "pass"; reason: string | null; at: string }
+interface Viewing { id: string; at: string; how: "agent" | "open" | "owner"; status: "booked" | "done" | "cancelled" }
 interface House {
   id: string; address: string; postcode: string; market: "on" | "off"; price: number; priceKind: string; listingUrl: string | null;
   agent: { name: string | null; email: string; source: string } | null; sheet: Sheet; decision: Decision | null;
   open: { type: "email" | "letter"; id: string; kind: string | null; status: string }[];
+  /** Absent only from a runner that does not record viewings yet. */
+  viewings?: Viewing[];
 }
 interface Message { id: string; kind: "enquire" | "viewing" | "offer"; status: string; to: { name: string | null; email: string } | null; subject: string; body: string; offerAmount: number | null; problems: string[]; warnings: string[]; payloadHash: string | null; reason: string | null; note: string | null; auto?: boolean; sendsAt?: string | null }
 interface Letter { auto?: boolean; sendsAt?: string | null; id: string; status: string; ownerName: string | null; ownerAddress: string | null; titleNumber: string | null; body: string; problems: string[]; notes: string[]; payloadHash: string | null; reason: string | null; note: string | null }
@@ -45,10 +48,21 @@ const WHY: Record<string, string> = {
   daily_limit: "Today's limit has been reached, so it waits for another day.", monthly_limit: "It did not go by itself: this month's limit for money has been reached. It needs your yes now.",
   already_one_for_this_house: "It did not go by itself: there is already one of these for this house.", title_needs_a_person: "The title has more than one address on it. Type the owner's name and address in yourself.",
   letter_changed: "It did not go by itself: the wording changed since it was drafted. It needs your yes now.",
+  already_recorded: "That viewing is already recorded.", already_done: "That viewing is already marked as done.", already_cancelled: "That viewing is already cancelled.",
   recommend_only: "Sending is not switched on for this room.", template_not_valid: "The template for this needs putting right first.", no_offer_figure: "Type the amount you are offering.",
 };
 /** When something will go without asking, as the client reads a time: "14:30 on 3 December". */
 const when = (iso: string) => { const d = new Date(iso); return `${d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })} on ${d.toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`; };
+/** How a viewing came about, and where it stands. */
+const HOW: Record<string, string> = { agent: "Confirmed by the estate agent", open: "An open viewing", owner: "Agreed with the owner" };
+const HOW_CHOICES: [Viewing["how"], string][] = [["agent", "The agent confirmed it"], ["open", "An open viewing"], ["owner", "The owner agreed"]];
+const VIEWING: Record<string, [string, string]> = { booked: ["waiting", "Booked"], done: ["done", "Done"], cancelled: ["idle", "Cancelled"] };
+const BAD_TIME = "Give the date and time. It can be up to 30 days ago or up to 12 months ahead.";
+/** When a viewing is, as the client reads it: "Saturday 5 December at 10:30". The year is said when it is not this one. */
+const viewingTime = (iso: string) => {
+  const d = new Date(iso);
+  return `${d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) })} at ${d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+};
 const why = (reason: string | null | undefined) => (reason ? (WHY[reason] ?? "That could not be done. Try again.") : "");
 
 async function api<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<{ ok: boolean; status: number; body: T & { reason?: string } }> {
@@ -248,6 +262,67 @@ function LetterCard({ l, role, dryRun, reload }: { l: Letter; role: Role; dryRun
   );
 }
 
+/** The viewings of one house, and a plain way to write one down. A record only: nothing is sent to anyone, in dry run or not. */
+function Viewings({ h, reload }: { h: House; reload: () => Promise<void> }) {
+  const [at, setAt] = useState("");
+  const [how, setHow] = useState<Viewing["how"]>(h.market === "on" ? "agent" : "owner");
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState("");
+  const viewings = h.viewings ?? [];
+  const run = async (work: () => Promise<{ ok: boolean; status: number; body: { reason?: string } }>) => {
+    setBusy(true); setSaid("");
+    const r = await work();
+    setBusy(false);
+    if (!r.ok) setSaid(r.status === 422 ? BAD_TIME : why(r.body.reason));
+    await reload();
+    return r.ok;
+  };
+  const record = async () => {
+    const time = new Date(at);
+    if (Number.isNaN(time.getTime())) return setSaid(BAD_TIME);
+    if (await run(() => api("POST", `houses/${h.id}/viewings`, { at: time.toISOString(), how }))) setAt("");
+  };
+  const close = (v: Viewing, status: "done" | "cancelled") => run(() => api("POST", `viewings/${v.id}`, { status }));
+  return (
+    <div className="card" style={{ marginTop: 12 }}>
+      <p className="label">Viewings</p>
+      {viewings.length === 0 ? <p style={{ marginTop: 6, fontSize: 14 }}>None recorded yet.</p> : (
+        <table style={{ marginTop: 4 }}><tbody>
+          {viewings.map((v) => {
+            const [tone, label] = VIEWING[v.status] ?? ["idle", v.status];
+            return (
+              <tr key={v.id}>
+                <td>
+                  {viewingTime(v.at)}
+                  <div className="small">{HOW[v.how] ?? v.how}</div>
+                  {v.status === "booked" && (
+                    <div className="row" style={{ marginTop: 8 }}>
+                      <button type="button" className="pill s" disabled={busy} onClick={() => close(v, "done")}>Mark as done</button>
+                      <button type="button" className="pill s" disabled={busy} onClick={() => close(v, "cancelled")}>Cancel viewing</button>
+                    </div>
+                  )}
+                </td>
+                <td className="r"><span className={`state ${tone}`}>{label}</span></td>
+              </tr>
+            );
+          })}
+        </tbody></table>
+      )}
+      {h.decision?.decision === "pass" ? <p className="small" style={{ marginTop: 10 }}>This house was passed on, so no new viewing can be recorded for it.</p> : (
+        <>
+          <label className="flabel" htmlFor="viewing-at">Record a viewing: its date and time</label>
+          <input id="viewing-at" className="field" style={{ maxWidth: 280 }} type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} />
+          <span className="flabel">How it came about</span>
+          <div className="row">{HOW_CHOICES.map(([id, label]) => <button key={id} type="button" aria-pressed={how === id} className={`pill s${how === id ? " k" : ""}`} onClick={() => setHow(id)}>{label}</button>)}</div>
+          <div className="row" style={{ marginTop: 14 }}><button type="button" className="pill s k" disabled={busy || !at} onClick={record}>Record viewing</button></div>
+        </>
+      )}
+      {said && <p role="alert" className="state failed" style={{ marginTop: 10 }}>{said}</p>}
+      <p className="small" style={{ marginTop: 10 }}>This is a record for you. Nothing is sent to anyone. Once a viewing is marked as done or cancelled, that cannot be changed.</p>
+    </div>
+  );
+}
+
 function DealSheet({ id, role, dryRun, back, changed }: { id: string; role: Role; dryRun: boolean; back: () => void; changed: () => void }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [missing, setMissing] = useState(false);
@@ -336,6 +411,8 @@ function DealSheet({ id, role, dryRun, back, changed }: { id: string; role: Role
         {said && <p role="alert" className="state failed" style={{ marginTop: 10 }}>{said}</p>}
       </div>
 
+      <Viewings h={h} reload={async () => { await load(); changed(); }} />
+
       {h.sheet.why && h.sheet.why.length > 0 && (
         <div className="card" style={{ marginTop: 12 }}>
           <p className="label">Why it&apos;s here</p>
@@ -398,9 +475,11 @@ export function PropertyRoom({ role, who, initialHouse = null }: { role: Role; w
   const [openId, setOpenId] = useState<string | null>(initialHouse && /^[0-9a-f-]{36}$/i.test(initialHouse) ? initialHouse : null);
   const [all, setAll] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
+  // When the list was last read: what counts as "coming up" is judged against this, not against the clock on each draw.
+  const [asOf, setAsOf] = useState(0);
   const fetchList = useCallback(() => api<Listing>("GET", "houses"), []);
   const apply = useCallback((r: Awaited<ReturnType<typeof fetchList>>) => {
-    if (r.ok) { setListing(r.body); setProblem(""); }
+    if (r.ok) { setListing(r.body); setAsOf(Date.now()); setProblem(""); }
     else setProblem(r.status === 401 ? "You are signed out. Sign in again." : r.status === 404 ? "There is no Property room here." : "Your houses could not be loaded just now. Try again in a moment.");
   }, []);
   const load = useCallback(async () => apply(await fetchList()), [apply, fetchList]);
@@ -423,6 +502,8 @@ export function PropertyRoom({ role, who, initialHouse = null }: { role: Role; w
   const shown = houses.filter(match);
   const groups: [string, House[]][] = [["On the market", shown.filter((h) => h.market === "on")], ["Not on the market", shown.filter((h) => h.market === "off")]];
   const limit = all ? Infinity : 8;
+  // Viewings that are booked and still to come, soonest first, whatever the filter shows.
+  const comingUp = houses.flatMap((h) => (h.viewings ?? []).filter((v) => v.status === "booked" && new Date(v.at).getTime() >= asOf).map((v) => ({ h, v }))).sort((a, b) => a.v.at.localeCompare(b.v.at));
   return (
     <div className="prop">
       {bar}
@@ -435,6 +516,17 @@ export function PropertyRoom({ role, who, initialHouse = null }: { role: Role; w
               <div style={{ marginTop: 8 }}>
                 <button type="button" className="link" aria-expanded={noteOpen} aria-controls="ratings-note" onClick={() => setNoteOpen(!noteOpen)}>What the ratings mean</button>
                 {noteOpen && <p id="ratings-note" className="small" style={{ marginTop: 6, maxWidth: "70ch", color: "var(--muted)" }}>{listing.ratingsNote}</p>}
+              </div>
+            )}
+            {comingUp.length > 0 && (
+              <div className="card" style={{ marginTop: 16 }}>
+                <p className="label">Coming up</p>
+                <table style={{ marginTop: 4 }}><tbody>
+                  {comingUp.slice(0, 5).map(({ h, v }) => (
+                    <tr key={v.id}><td>{viewingTime(v.at)}<div className="small"><button type="button" className="link" style={{ fontWeight: 400, textAlign: "left" }} onClick={() => setOpenId(h.id)}>{h.address}, {h.postcode}</button> · {(HOW[v.how] ?? v.how).toLowerCase()}</div></td></tr>
+                  ))}
+                </tbody></table>
+                {comingUp.length > 5 && <p className="small" style={{ marginTop: 8 }}>And {comingUp.length - 5} more.</p>}
               </div>
             )}
             <div className="filters">{FILTERS.map(([id, label]) => <button key={id} type="button" className={`pill s${filter === id ? " k" : ""}`} onClick={() => setFilter(id)}>{label} {count(id)}</button>)}</div>

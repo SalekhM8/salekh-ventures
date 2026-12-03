@@ -1220,3 +1220,35 @@ Four, each with its own switch in Settings, all on to begin with: new houses (on
 - No real notice has been sent, no real mailbox has sent an automatic email, and no letter path has run against a real provider.
 - With both email switches on, a new house gets an enquiry and a viewing request at once.
 - The owner cannot see, from the owner's own house, what a client has switched on: only by opening that client's room.
+
+## Client tenant: a record of viewings, 3 Dec 2026
+
+### VW1. Viewings are written down, because viewings booked is what the room is measured by. Build
+
+The room could send a request to view and had nowhere to say that a viewing was then booked. The measure of the product is viewings booked, so that number now has a record of its own (`property_viewings`, migration 0027) instead of being guessed from emails: which house, when, how it came about (`agent` the estate agent confirmed it, `open` an open viewing such as an auction's block viewing, `owner` the owner of a house that is not on the market agreed), where it stands (`booked`, then `done` or `cancelled`, both final), who typed it and when.
+
+- **A record only.** Nothing is sent because of one. No action type, no approval, no rung, no cap: it is the same in dry run and live, and with the kill switch set. Emails, letters, approvals, rungs and caps are untouched.
+- **Nothing about any person.** No column and no field for a name, a telephone number, an email address or a note; a request that carries one is refused. The owner of a house that is not on the market is a private individual. Events carry a fixed line and no payload, as the room's other events do.
+- **Who may.** The client, and the owner for them: the same rule as typing in an agent's details (the owner prepares and records, never decides for the client and never says yes). A viewer only reads. Taken from the existing rule, not asked of Salekh: say if recording should be the client's alone.
+- **Limits.** The time must say its own time zone and be a real moment; up to 30 days back (one that has happened can be written down) and up to 12 months ahead. A house the client has passed on gets no new viewing.
+- **Three things added that were not asked for**, each small. (1) The same house at the same minute is one viewing while it is not cancelled (409 `already_recorded`): a double press must not make the measured number two. (2) A pass does **not** cancel a viewing already booked: the agent or the owner still expects someone, so it stays until a person cancels it, and it still shows under "Coming up". (3) When and how cannot be edited: cancel it and record another.
+- **Not enforced:** which `how` goes with which kind of house (`owner` on a house that is on the market is accepted), and marking a viewing done before its time has come. Either is a small check if wanted.
+
+### VW2. What the weekly summary counts. Build
+
+Viewings are the summary's first part: booked this week, booked in the last 30 days, booked in total, done so far, and those still to come with the address and the day and time (ten named at most; the count is of all).
+
+- **"Booked" is counted by when it was written down**, and a viewing that was later cancelled is not counted, in any of the three figures. So a past week's figure can be lower in hindsight than its summary said. The alternative, counting cancelled ones, would flatter the number the product is judged on.
+- **"This month" is the 30 days up to the summary**, as "this week" is the seven days up to it, and it is worded "in the last 30 days". A calendar month would show fewer for the month than for the week in the first days of each month.
+- "Done so far" is every viewing marked done, not this week's.
+
+### UI5. The room shows them
+
+On a house's sheet, a "Viewings" block under the decision: the house's viewings, a date and time, three choices for how it came about, "Record viewing", and "Mark as done" / "Cancel viewing" on a booked one. Above the filters, "Coming up": the next five booked viewings, each opening its house. No new styles: the existing card, table, field and pill. The weekly summary page needed no change to its layout: it sets out whatever headed lists the runner writes.
+
+### Not done, and said plainly
+
+- The static designs in `white-house/design/property` and the running screenshots beside them were not redrawn or retaken. The pages were checked at 390 and 1280 wide from a local end-to-end run (`e2e/house-local.mjs`, which now records viewings through the site), with the pictures left out of the repository.
+- The buttons were not pressed in a real browser: the routes were called through the site's proxy and the pages rendered with the records in place.
+- Nothing is deployed. Migration 0027 applies to the owner's database too (an empty table), as 0023 to 0026 did. The site reads a house with no `viewings` as having none, so it can go out before or after the runner.
+- A house's card in the list does not say it has a viewing booked; only "Coming up" and the house's own sheet do.

@@ -197,6 +197,19 @@ async function main() {
   assert.deepEqual(counts, { actions: 0, yeses: 2, decisions: 2 });
   step("in dry run: two houses marked, an enquiry and a letter drafted and approved (2 yeses recorded, 0 actions carried out, nothing sent), a PDF made");
 
+  // 5a. Viewings: a record, written down through the site by the client or by the owner for them. Nothing is sent and nothing waits for a yes.
+  const inDays = (n) => new Date(Date.now() + n * 24 * 60 * 60 * 1000).toISOString();
+  const booked = await api(client.cookie, "POST", `v1/property/houses/${on[0].id}/viewings`, { at: inDays(3), how: "agent" });
+  assert.deepEqual([booked.status, booked.json.viewing.status, booked.json.viewing.how], [200, "booked", "agent"]);
+  assert.equal((await api(ownerThere, "POST", `v1/property/houses/${off[0].id}/viewings`, { at: inDays(9), how: "owner" })).status, 200);
+  const been = (await api(client.cookie, "POST", `v1/property/houses/${on[1].id}/viewings`, { at: inDays(-2), how: "open" })).json.viewing;
+  assert.equal((await api(client.cookie, "POST", `v1/property/viewings/${been.id}`, { status: "done" })).json.viewing.status, "done");
+  assert.deepEqual([(await api(client.cookie, "POST", `v1/property/viewings/${been.id}`, { status: "cancelled" })).status, (await api(client.cookie, "POST", `v1/property/houses/${on[3].id}/viewings`, { at: inDays(3), how: "agent" })).json.reason], [409, "house_passed"]);
+  assert.equal((await api(client.cookie, "POST", `v1/property/houses/${on[0].id}/viewings`, { at: inDays(3), how: "agent", note: "bring the keys" })).status, 422, "there is nowhere to put a note or a name");
+  assert.deepEqual((await api(client.cookie, "GET", "v1/property/houses")).json.houses.flatMap((h) => h.viewings.map((v) => v.status)).sort(), ["booked", "booked", "done"]);
+  assert.deepEqual((await asAdmin(CLIENT.database, (c) => c.query("select (select count(*)::int from actions) as actions, (select count(*)::int from approvals) as approvals"))).rows[0], { actions: 0, approvals: 2 });
+  step("viewings: two booked and one done, recorded through the site by the client and the owner; a passed house and a note are refused; no approval and no action came of it");
+
   // 5b. The client's own wording: read, changed by the client alone, and shown on its page. The list's reasons are on the sheet.
   const templates = (await api(client.cookie, "GET", "v1/property/templates")).json.templates;
   assert.deepEqual(templates.map((t) => t.kind), ["enquire", "viewing", "offer", "letter", "contact"]);
@@ -228,7 +241,9 @@ async function main() {
     summaries = (await api(client.cookie, "GET", "v1/property/summaries")).json.summaries;
   }
   assert.equal(summaries.length, 1);
-  assert.match((await api(client.cookie, "GET", `v1/outputs/${summaries[0].id}`)).json.body, /Dry run\./);
+  const summary = (await api(client.cookie, "GET", `v1/outputs/${summaries[0].id}`)).json.body;
+  assert.match(summary, /Dry run\./);
+  assert.match(summary, /## Viewings\n\n- Booked this week: 3\n- Booked in the last 30 days: 3\n- Booked in total: 3\n- Done so far: 1\n- Coming up: 2\n/);
   assert.match((await http(client.cookie, "GET", "/house/property/summary")).text, /The White House/);
   // The client can stop everything and cannot start it again; the owner can.
   assert.equal((await api(client.cookie, "POST", "v1/kill-switch", { on: true })).status, 200);

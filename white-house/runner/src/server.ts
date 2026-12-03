@@ -219,6 +219,10 @@ export function createRunnerServer(options: ServerOptions = {}): Server {
         return answer(await p.createMessage(id as string, body), (r) => ({ message: (r as any).message, held: (r as any).held }));
       case "POST houses/:id/letters":
         return answer(await p.createLetter(id as string, body), (r) => ({ letter: (r as any).letter, held: (r as any).held }));
+      case "POST houses/:id/viewings":
+        return answer(await p.recordViewing(id as string, body), (r) => ({ viewing: (r as any).viewing }));
+      case "POST viewings/:id":
+        return answer(await p.setViewingStatus(id as string, body), (r) => ({ viewing: (r as any).viewing }));
       case "GET decisions":
         return answer(await p.decisions(), (r) => ({ decisions: (r as any).decisions }));
       case "POST messages/:id":

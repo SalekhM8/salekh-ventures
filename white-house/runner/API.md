@@ -236,6 +236,7 @@ The site must set this header from the signed-in session, on its server, and nev
 | Import the list, read the decisions back, set the letter wording, lift the kill switch | no (403) | yes | no |
 | Interested / Pass | yes | no (403) | no |
 | Draft and edit an email or a letter, type an agent's details or the title details, add a suppression | yes | yes | no |
+| Record a viewing, mark it done or cancelled | yes | yes | no |
 | Set an offer's figure | yes | no (403 `only_the_client_sets_an_offer`) | no |
 | Send / Don't send (the yes) | yes | no (`wrong_account`) | no |
 | Set the kill switch | yes | yes | no |
@@ -274,7 +275,8 @@ Answers `{ "imported": { "total", "added", "changed", "unchanged", "onMarket", "
     "listVersion": "list_v1",
     "sheet": { "the house's row from the list file, whole and unchanged": "..." },
     "decision": { "decision": "interested | pass", "reason": "text or null", "at": "ISO" },
-    "open": [ { "type": "email | letter", "id": "uuid", "kind": "enquire | viewing | offer | null", "status": "draft | waiting_for_you | approved | sending" } ]
+    "open": [ { "type": "email | letter", "id": "uuid", "kind": "enquire | viewing | offer | null", "status": "draft | waiting_for_you | approved | sending" } ],
+    "viewings": [ { "id": "uuid", "propertyId": "uuid", "at": "ISO", "how": "agent | open | owner", "status": "booked | done | cancelled", "recordedAt": "ISO", "closedAt": "ISO or null" } ]
   } ],
   "mode": "dry_run | live",
   "mailbox": { "connected": false, "address": null },
@@ -283,15 +285,15 @@ Answers `{ "imported": { "total", "added", "changed", "unchanged", "onMarket", "
 }
 ```
 
-Ordered by the sheet's tier, then the list's own order. `agent` and `decision` are null when there is none. **The deal sheet is drawn from `sheet` and nothing else**: profit, break-even, top price and the cost table are the file's own figures, to the pound; the runner does no sums on them.
+Ordered by the sheet's tier, then the list's own order. `agent` and `decision` are null when there is none. `viewings` is every viewing recorded for the house, in the order they happen (see Viewings, below); an empty list when there is none. **The deal sheet is drawn from `sheet` and nothing else**: profit, break-even, top price and the cost table are the file's own figures, to the pound; the runner does no sums on them.
 
 ## GET /v1/property/houses/:id
 
-`{ "house": { ... as above ... }, "decisions": [ ... newest first ... ], "messages": [ ... ], "letters": [ ... ] }`. 404 for an unknown id (another tenant's house is unknown). **Personal data on purpose** (an agent's address, an owner's name and address, the words of emails and letters): do not cache or log it.
+`{ "house": { ... as above, with its `viewings` ... }, "decisions": [ ... newest first ... ], "messages": [ ... ], "letters": [ ... ] }`. 404 for an unknown id (another tenant's house is unknown). **Personal data on purpose** (an agent's address, an owner's name and address, the words of emails and letters): do not cache or log it.
 
 ## POST /v1/property/houses/:id/decision
 
-The client only. Body `{ "decision": "interested" | "pass", "reason": "text" }`. **A pass needs a reason** (422 without one; at most 1,000 characters). Append only: a change of mind is another row. Answers `{ "decision": { "decision", "reason", "at" } }`. A pass also sets aside every open email and letter for that house (`not_sent`, `house_passed`) and withdraws any yes or wait for one; nothing new can be drafted for it until it is marked interested again. Writes one event with a fixed line ("The client passed on a house") and no payload.
+The client only. Body `{ "decision": "interested" | "pass", "reason": "text" }`. **A pass needs a reason** (422 without one; at most 1,000 characters). Append only: a change of mind is another row. Answers `{ "decision": { "decision", "reason", "at" } }`. A pass also sets aside every open email and letter for that house (`not_sent`, `house_passed`) and withdraws any yes or wait for one; nothing new can be drafted for it, and no new viewing recorded, until it is marked interested again. A viewing already booked is left as it is: a person cancels it. Writes one event with a fixed line ("The client passed on a house") and no payload.
 
 ## GET /v1/property/decisions
 
@@ -376,9 +378,37 @@ Owner only. Body `{ "privacy": "the agreed wording" }` (at most 1,500 characters
 
 Body `{ "kind": "email" | "domain" | "postal_address", "value": "text", "reason": "text" }`. Adds to the permanent do-not-contact list. Answers `{ "ok": true, "added": true | false }`. An email to a suppressed address or domain, and a letter to a suppressed postal address (the owner's, or the house's own), is held (`suppressed`): checked when it is put to wait, again before the yes, and again in the moment before sending. **There is no route that removes one.**
 
+## Viewings  (added 3 Dec 2026)
+
+A record of each viewing of a house: when, how it came about, and where it stands. **"Viewings booked" is the number the room is measured by**, so a person writes each one down. It is a record and nothing else: nothing is sent, there is no approval, no action and no cap, and it is exactly the same in dry run and live (and with the kill switch set).
+
+**No personal data.** There is no field for a name, a telephone number, an email address or a note, in the table or in these routes: a request that carries anything but the fields below is refused (422). The owner of a house that is not on the market is a private individual, and nothing about them is kept here.
+
+Each viewing is:
+
+```json
+{ "id": "uuid", "propertyId": "uuid", "at": "ISO, to the minute", "how": "agent | open | owner", "status": "booked | done | cancelled", "recordedAt": "ISO", "closedAt": "ISO or null" }
+```
+
+`how`: `agent` the estate agent confirmed it; `open` an open viewing (an auction's block viewing, an open day); `owner` the owner of a house that is not on the market agreed to it. Who typed it, and who marked it done or cancelled, are kept in the table (`recorded_by`, `closed_by`) and are not in the answer.
+
+### POST /v1/property/houses/:id/viewings
+
+The client, or the owner for them. Body `{ "at": "2026-12-05T10:30:00Z", "how": "agent | open | owner" }` and nothing else. `at` must say its own time zone (`Z` or an offset) and be a real moment (422 for `2026-02-31...`); seconds are dropped. It may be **up to 30 days in the past** (a viewing that has already happened can be written down) and **up to 12 months ahead**, by the runner's clock; outside that, 422. Answers `{ "viewing": { ... } }` with `status: "booked"`.
+
+404 for an unknown house (another tenant's is unknown). 409 `house_passed` when the client's latest decision on the house is a pass. 409 `already_recorded` when the house already has a viewing at that minute that is not cancelled. 403 `not_permitted` for a viewer. Writes one event with a fixed line ("A viewing was recorded for a house") and no payload.
+
+### POST /v1/property/viewings/:id
+
+The client, or the owner for them. Body `{ "status": "done" | "cancelled" }` and nothing else. Only a `booked` viewing can be changed, once: **done and cancelled are final** (409 `already_done` or `already_cancelled`). When and how are never changed: cancel it and record another. Answers `{ "viewing": { ... } }`. Writes one event with a fixed line ("A viewing was marked as done" or "A viewing was cancelled") and no payload.
+
+There is no route that deletes one.
+
 ## The weekly summary
 
-Written by plain code (no model) on **Fridays at 08:00 in the tenant's time zone** (Europe/London), from the room's own rows: houses on the list and new this week, the client's decisions with the reasons for each pass, emails sent, approved in dry run, drafted and failed, letters likewise, and money spent on titles and post. Replies are "not known": the room never reads the client's mailbox. It names houses by address, and never carries an owner's name or address, an agent's email address, or the words of any email or letter.
+Written by plain code (no model) on **Fridays at 08:00 in the tenant's time zone** (Europe/London), from the room's own rows: viewings first (see below), houses on the list and new this week, the client's decisions with the reasons for each pass, emails sent, approved in dry run, drafted and failed, letters likewise, and money spent on titles and post. Replies are "not known": the room never reads the client's mailbox. It names houses by address, and never carries an owner's name or address, an agent's email address, or the words of any email or letter.
+
+**Viewings** are its first part, because they are what the room is measured by: booked this week (the seven days the summary covers), booked in the last 30 days, booked in total, done so far, and those still to come (booked, and later than the moment the summary is written), each with the house's address and the day and time in the tenant's time zone. At most ten are named; the count is of all of them. "Booked" is counted by when the viewing was written down, and **a viewing that was cancelled is not counted as booked**, in any of the three figures. It says nothing about how a viewing came about or who agreed to it.
 
 - `GET /v1/property/summaries` answers `{ "summaries": [ { "id", "title", "at" } ] }`, newest first. Each is read with `GET /v1/outputs/:id` (Markdown).
 - `POST /v1/rooms/<floor>:property/run` writes one now (202 `{ "runId" }`; 409 `kill_switch`).

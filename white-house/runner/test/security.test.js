@@ -14,6 +14,7 @@ const ALL_TABLES = [
   "prospects", "prospect_events", "suppressions", "fetched_pages", "prospect_competitors", "search_coverage", "enquiries",
   "call_outcomes", "followups", "owner_put_backs", "plans", "instructions", "instruction_updates",
   "properties", "property_decisions", "property_messages", "property_letters", "property_templates", "house_accounts", "house_signups", "property_settings", "property_notices",
+  "property_viewings",
 ];
 
 /** Two tenants, each with rows in every table. */
@@ -89,6 +90,7 @@ async function fill(w) {
   await h.admin.query(`insert into property_templates (tenant_id, business_id, kind, version, body, change, changed_by) values ($1, $2, 'letter', 1, 'fixture template', 'saved', $3)`, [...t, w.ownerId]);
   await h.admin.query(`insert into property_settings (tenant_id, business_id, version, value, changed_by) values ($1, $2, 1, '{}', $3)`, [...t, w.ownerId]);
   await h.admin.query(`insert into property_notices (tenant_id, business_id, kind, notice_key, outcome) values ($1, $2, 'weekly', 'fixture', 'no_sender')`, t);
+  await h.admin.query(`insert into property_viewings (tenant_id, business_id, property_id, viewing_at, how, recorded_by) values ($1, $2, $3, '2026-12-05T10:30:00Z', 'owner', $4)`, [...t, house, w.ownerId]);
 }
 
 before(async () => {
@@ -300,6 +302,14 @@ test("the Property room's tables: an individual can only be written to by post, 
   for (const db of [h.gatewayDb, h.uiDb]) {
     for (const table of ["properties", "property_decisions", "property_messages", "property_letters"]) await denied(db, t, `delete from ${table}`);
   }
+  // A viewing is a record of when and how, and nothing about anybody: no column that could hold a name, a contact detail or a note.
+  const viewing = await rows(h, "select column_name, data_type from information_schema.columns where table_schema = 'public' and table_name = 'property_viewings'");
+  assert.deepEqual(viewing.filter((c) => /name|mail|phone|tel|mobile|sms|whatsapp|note|comment|owner|address/i.test(c.column_name)), [], "property_viewings has no column for a person or a note");
+  assert.deepEqual(viewing.filter((c) => c.data_type === "text").map((c) => c.column_name).sort(), ["how", "status"], "its only text is two fixed choices");
+  for (const db of [h.gatewayDb, h.uiDb]) await denied(db, t, "delete from property_viewings");
+  await denied(h.gatewayDb, t, "update property_viewings set viewing_at = now()");
+  await denied(h.uiDb, t, "update property_viewings set status = 'cancelled'");
+  await denied(h.uiDb, t, "insert into property_viewings (tenant_id, business_id, property_id, viewing_at, how, recorded_by) values ($1, $2, $3, now(), 'agent', $4)", [t, a.businessId, randomUUID(), a.ownerId]);
   // A decision is never changed; the UI's role writes none of it.
   await denied(h.gatewayDb, t, "update property_decisions set reason = 'rewritten'");
   await denied(h.gatewayDb, t, "update properties set address = 'somewhere else'");
@@ -313,6 +323,8 @@ test("the Property room's tables: an individual can only be written to by post, 
   await refuses("update property_messages set to_address = 'agent@fixture-agents.example.test', status = 'sending'", [], /check constraint/); // never approved in live mode
   await refuses("update property_messages set to_address = 'agent@fixture-agents.example.test', status = 'sent', message_id = 'm', sent_at = now(), approved_mode = 'dry_run'", [], /check constraint/);
   await refuses("update property_letters set status = 'waiting'", [], /check constraint/); // no owner name and address from the title
+  await refuses("update property_viewings set status = 'done'", [], /check constraint/); // done, with nobody and no time against it
+  await refuses("insert into property_viewings (tenant_id, business_id, property_id, viewing_at, how, recorded_by) values ($1, $2, $3, now(), 'telephone', $4)", [t, a.businessId, house.property_id, a.ownerId], /check constraint/);
   await refuses("insert into properties (tenant_id, business_id, address, postcode, address_key, market, price, price_kind, sheet, list_version) values ($1, $2, '2 Fixture Row', 'ZZ9 9ZZ', '2 fixture row zz99zz', 'off', 1, 'estimate', '{}', 'fixture')", [t, a.businessId], /check constraint/);
   await refuses("insert into properties (tenant_id, business_id, address, postcode, address_key, market, price, price_kind, sheet, list_version, agent_name, agent_email, agent_source) values ($1, $2, '3 Fixture Row', 'ZZ9 9ZZ', '3 fixture row zz99zz', 'off', 1, 'its value today', '{}', 'fixture', 'Fixture Agents', 'agent@fixture-agents.example.test', 'typed')", [t, a.businessId], /check constraint/);
 });
@@ -325,7 +337,7 @@ test("the migration runner applies each file once and notices an edited file", a
   const { migrate } = await import("../dist/migrate.js");
   assert.deepEqual(await migrate({ connectionString: adminUrl() }), []);
   const applied = await rows(h, "select name from schema_migrations order by name");
-  assert.equal(applied.length, 26);
+  assert.equal(applied.length, 27);
   assert.match(applied[0].name, /^0001_/);
   await h.admin.query("update schema_migrations set checksum = 'edited' where name = $1", [applied[7].name]);
   try {

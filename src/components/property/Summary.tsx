@@ -2,7 +2,11 @@
 
 /* The weekly summaries: the newest one in full, and the earlier ones to open. Built to the static design
    white-house/design/property/07-weekly-summary.html. The words are the runner's own (written by plain code from the
-   room's records, as a short piece of Markdown): this page lays them out and changes nothing. */
+   room's records, as a short piece of Markdown): this page lays them out and changes nothing.
+
+   The summary opens with the viewings (booked this week, in the last 30 days and in total, done, and what is coming
+   up): the number the room is measured by. They are the first of its headed lists and are laid out like the rest.
+   A summary written before viewings were recorded has no such part, and is shown as it always was. */
 
 import { useCallback, useEffect, useState } from "react";
 

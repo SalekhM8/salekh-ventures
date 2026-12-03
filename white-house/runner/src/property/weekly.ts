@@ -5,7 +5,7 @@ import { DAY_MS, formatPounds, type PropertyMode } from "./common.js";
 /**
  * The weekly summary for the client. Plain code: counts and lists read from the room's own rows, set out in fixed
  * words. No model reads or writes any of it, and it says nothing the rows do not hold (replies, for one, are not
- * known: the room never reads the client's mailbox).
+ * known: the room never reads the client's mailbox). Viewings come first: they are what the room is measured by.
  *
  * It names houses by their address, which is the client's own list. It never carries an owner's name or address,
  * an agent's email address, or the words of any email or letter.
@@ -16,6 +16,11 @@ export interface WeeklyData {
   to: Date;
   timezone: string;
   mode: PropertyMode;
+  /**
+   * Viewings, counted by when each was recorded. One that was cancelled is not counted as booked. `month` is the
+   * 30 days to `to`, so it can never be fewer than the week's.
+   */
+  viewings: { week: number; month: number; total: number; done: number; upcoming: { house: string; at: Date }[] };
   houses: { total: number; onMarket: number; offMarket: number; added: number };
   interested: string[];
   passed: { house: string; reason: string }[];
@@ -27,6 +32,10 @@ export interface WeeklyData {
 
 const KIND_WORDS: Record<string, string> = { enquire: "enquiry", viewing: "viewing request", offer: "offer" };
 const pence = (n: number): string => `£${(n / 100).toFixed(2)}`;
+/** "This month" in the summary: the 30 days up to when it is written, as the week is the seven days up to it. */
+const MONTH_DAYS = 30;
+/** The most viewings still to come that a summary names. The count beside them is always of all of them. */
+const MAX_UPCOMING = 10;
 
 /** Read the week from the room's rows. `to` is now; the week is the seven days before it. */
 export async function gatherWeekly(tx: Tx, businessId: string, to: Date, mode: PropertyMode): Promise<WeeklyData> {
@@ -60,8 +69,18 @@ export async function gatherWeekly(tx: Tx, businessId: string, to: Date, mode: P
     "select coalesce(sum(cap_units), 0)::float as pence from actions where business_id = $1 and action_type = $4 and status = 'executed' and executed_at >= $2 and executed_at < $3",
     [...span, buyTitleAction.name])).rows[0];
   const posted = letters.filter((l) => l.status === "sent" && within(l.sent_at));
+  const viewed = (await tx.query(
+    `select count(*) filter (where status <> 'cancelled' and created_at >= $2)::int as week,
+            count(*) filter (where status <> 'cancelled' and created_at >= $4)::int as month,
+            count(*) filter (where status <> 'cancelled')::int as total,
+            count(*) filter (where status = 'done')::int as done
+       from property_viewings where business_id = $1 and created_at < $3`, [...span, new Date(to.getTime() - MONTH_DAYS * DAY_MS)])).rows[0];
+  const upcoming = (await tx.query(
+    `select v.viewing_at, p.address, p.postcode from property_viewings v join properties p on p.property_id = v.property_id
+      where v.business_id = $1 and v.status = 'booked' and v.viewing_at >= $2 order by v.viewing_at, v.property_viewing_id limit 1000`, [businessId, to])).rows;
   return {
     from, to, timezone, mode,
+    viewings: { week: viewed.week, month: viewed.month, total: viewed.total, done: viewed.done, upcoming: upcoming.map((v) => ({ house: name(v), at: v.viewing_at as Date })) },
     houses: { total: houses.total, onMarket: houses.on_market, offMarket: houses.off_market, added: houses.added },
     interested: decisions.filter((d) => d.decision === "interested").map(name),
     passed: decisions.filter((d) => d.decision === "pass").map((d) => ({ house: name(d), reason: String(d.reason ?? "").replace(/\s+/g, " ").trim() })),
@@ -87,6 +106,10 @@ const longDay = (at: Date, timezone: string, year: boolean): string => {
   return `${get("weekday")} ${get("day")} ${get("month")}${year ? ` ${get("year")}` : ""}`;
 };
 
+/** A day and a time as the client reads them: "Saturday 5 December at 10:30". */
+const dayAndTime = (at: Date, timezone: string): string =>
+  `${longDay(at, timezone, false)} at ${new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at)}`;
+
 export const weeklyTitle = (to: Date, timezone: string): string => `Weekly summary, week to ${longDay(to, timezone, true)}`;
 
 /** The summary as Markdown. Fixed words, the week's figures, and the houses by address. */
@@ -99,6 +122,16 @@ export function renderWeekly(d: WeeklyData): string {
     `Covers ${longDay(d.from, d.timezone, false)} to ${longDay(d.to, d.timezone, true)}. Written by plain code from this room's own records.`,
     "",
     ...(dry ? ["**Dry run.** Nothing was sent or posted this week. Where you said yes, the yes was recorded and that is all.", ""] : []),
+    "## Viewings",
+    "",
+    `- Booked this week: ${d.viewings.week}`,
+    `- Booked in the last ${MONTH_DAYS} days: ${d.viewings.month}`,
+    `- Booked in total: ${d.viewings.total}`,
+    `- Done so far: ${d.viewings.done}`,
+    `- Coming up: ${d.viewings.upcoming.length}`,
+    ...list(d.viewings.upcoming.slice(0, MAX_UPCOMING).map((v) => `${v.house}, ${dayAndTime(v.at, d.timezone)}`)),
+    ...(d.viewings.upcoming.length > MAX_UPCOMING ? list([`and ${d.viewings.upcoming.length - MAX_UPCOMING} more`]) : []),
+    "",
     "## Houses",
     "",
     `- On your list: ${d.houses.total} (${d.houses.onMarket} on the market, ${d.houses.offMarket} not)`,

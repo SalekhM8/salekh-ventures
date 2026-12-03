@@ -211,7 +211,7 @@ In the same project: **New, GitHub repo**, the same repository, root directory `
 Deploy it. In its log, look for these lines:
 
 ```
-bootstrap: 26 migrations applied, 3 logins set, tenant ready (property client: one Property room, the client approves)
+bootstrap: 27 migrations applied, 3 logins set, tenant ready (property client: one Property room, the client approves)
 members of this tenant: owner <uuid>, client <uuid>
 property: DRY RUN. Nothing can be sent or posted: a yes is recorded and that is all. No mailbox is built.
 white-house-runner listening on 0.0.0.0:<port> (API v1 on)
