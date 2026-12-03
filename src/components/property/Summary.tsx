@@ -6,7 +6,11 @@
 
    The summary opens with the viewings (booked this week, in the last 30 days and in total, done, and what is coming
    up): the number the room is measured by. They are the first of its headed lists and are laid out like the rest.
-   A summary written before viewings were recorded has no such part, and is shown as it always was. */
+   A summary written before viewings were recorded has no such part, and is shown as it always was.
+
+   Once the room has leads the summary also has a "Leads" part (how many, new this week, and how many at each
+   rating, as a list under each heading) and counts the letters prepared, approved and posted. They are headed lists
+   like the rest, so nothing here needed to change to show them. */
 
 import { useCallback, useEffect, useState } from "react";
 

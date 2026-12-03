@@ -174,7 +174,7 @@ A client gets **their own runner service and their own Postgres service**, in th
 
 ### 1. The owner's own service first (one redeploy)
 
-This branch adds migrations 0023 to 0025 to the owner's database too (empty Property tables, and the two sign-up tables the site needs). Redeploy the owner's runner from this branch before anything else. The log line should say `3 migrations applied` (or however many are new).
+This branch adds migrations 0023 to 0028 to the owner's database too (empty Property tables, and the two sign-up tables the site needs; 0028 is the leads: new columns on the empty `properties` table and two empty tables). Redeploy the owner's runner from this branch before anything else. The log line should say `6 migrations applied` (or however many are new: there are 28 in all).
 
 Optional but recommended on the owner's service: set `WH_DB_LOCK` to `1`. It closes the owner's database to every login but its own three. It matters only if two databases ever share one Postgres server, which the steps below avoid.
 
@@ -211,7 +211,7 @@ In the same project: **New, GitHub repo**, the same repository, root directory `
 Deploy it. In its log, look for these lines:
 
 ```
-bootstrap: 27 migrations applied, 3 logins set, tenant ready (property client: one Property room, the client approves)
+bootstrap: 28 migrations applied, 3 logins set, tenant ready (property client: one Property room, the client approves)
 members of this tenant: owner <uuid>, client <uuid>
 property: DRY RUN. Nothing can be sent or posted: a yes is recorded and that is all. No mailbox is built.
 white-house-runner listening on 0.0.0.0:<port> (API v1 on)
@@ -266,6 +266,23 @@ To take someone out: Revoke, on the same page. Their very next request is refuse
 ### 6. Load their list
 
 At `/house/property`, press "Open <client slug>". In the Owner strip: choose the list file (`list.json`), type a version (for example `list_v1`), press "Load the list". It says how many houses were loaded. Only you can do this.
+
+### 6a. Load their leads (added 3 Dec 2026)
+
+The leads are thousands of houses, too many for the page's file box: they are loaded by a script, from your own machine, straight to the client's runner. From `white-house/runner`, after `npm run build`:
+
+```
+WH_API_TOKEN=<the client's runner's token> npm run import-leads -- --file <leads.json> --version leads_<date> \
+  --url https://<the client's runner's address> --member <the owner id from the client runner's log> --allow-remote
+```
+
+- **Put the token in the environment for that one command and nowhere else.** It is never printed.
+- Without `--allow-remote` the script refuses any address that is not this machine: try it first against a local runner, where the flag is not needed.
+- It sends 2,000 leads a call under the one version, marks the version complete (a lead the file no longer names is then "no longer on the list": kept, shown as such, and never written to), reads the counts back and says whether they match the file. It exits 1 if they do not. `--no-complete` loads without taking anything off the list.
+- A new file is a new `--version`. The client is told once, by the "new houses" notice, how many leads are new.
+- The short list (step 6) is unchanged by this and is loaded as before. A house on both is one house.
+
+**Before letters go out by the hundred in live mode**: the daily cap `letters_per_day` is seeded at 5 (a placeholder, see DECISIONS CT9). A batch of letters approved with one yes posts only that many a day; the rest keep their yes for a day and then need a new one. Set the cap to what you mean it to be before going live. In dry run the cap does not come into it: nothing is posted.
 
 ### 7. Before telling the client it is ready
 

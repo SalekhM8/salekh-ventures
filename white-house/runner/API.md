@@ -404,11 +404,84 @@ The client, or the owner for them. Body `{ "status": "done" | "cancelled" }` and
 
 There is no route that deletes one.
 
+## Leads  (added 3 Dec 2026)
+
+The room is a lead machine: every house in the client's area, each one rated, best first. **A lead and a house on the short list are the same thing to the runner** (one row, known by its address): a lead has two ratings with the reason for each, signs, cautions and a suggested next step; a house on the short list has a full costed sheet as well; a house may have both. So a lead is opened with `GET /v1/property/houses/:id` and worked with the same routes as a house: `/decision`, `/viewings`, `/messages`, `/letters`. `GET /v1/property/houses` still lists only the houses with a sheet.
+
+**A lead holds nothing about a person.** There is no field for a name, a telephone number or an email address, an unknown field is refused, and a sentence with an email address or a telephone number written into it is refused.
+
+### POST /v1/property/leads/import
+
+The owner's. Body `{ "version": "leads_2026-12-03", "leads": [ ... ], "complete": false }`, up to **2,000 leads a call** and 4 MB. A list of 17,000 is sent in pieces under one version, then marked complete (`npm run import-leads` does both: see below).
+
+Each lead, strictly (anything else is 422, naming the lead by its place in the call and the field at fault, and nothing of the call is stored):
+
+- every lead: `market` (`on` for sale, `off` not), `a` (the address as printed, ending with a comma and the postcode), `pc`, `num` (the house number, or `""`), `type`, `fa` (m², or null), `sell_rating` and `profit_rating` (whole numbers 1 to 5), `sell_basis` and `profit_basis` (one sentence each, 400 characters at most), `next` (exactly one of `Book a viewing`, `Read the photos`, `Confirm the house number with the agent`, `Watch for a price cut`, `Send a letter`, `Hold`, `None`), `rank` (1 is the best). Optional on any lead: `cautions`, `worth_now`, `done_up_value`, `done_up_from`, `most_to_pay_levels` (`[{ label, per_m2, works, max_price }]`, 1 to 5)
+- for sale also: `price` (whole pounds), `price_kind` (`asking` or `auction guide`), `url` (https, or null), `lists`, `days_on_market`, and optionally `seen`, `seen_note`, `most_to_pay`, `why`
+- not for sale also: `council`, `band`, `certificate_date`, `last_sale` (a date or null), `signs`, `cautions`, `points` (a number or null). It has no price and no link
+
+A lead is known by its address (the same key as the short list). A later call updates the leads it names and adds new ones. **Nothing is ever deleted.** The same address twice in one call is refused, with one exception: two houses for sale printed with one address (a road with no house number, listed twice) are both kept when each has its own `url`, the second told apart by that link.
+
+`"complete": true` (with or without leads in the same call) says the version is whole: every lead it does not name is from then on **no longer on the list**. Such a lead is kept and shown as such, and nothing can be written to anybody about it (`off_the_list`). 409 `no_leads_under_that_version`, `not_the_newest_version`; a call whose `complete` is refused stores nothing. Named again by a later version, a lead is back on the list.
+
+Answers `{ "imported": { "version", "total", "added", "changed", "unchanged", "onMarket", "offMarket", "complete", "dropped" } }`. When a version is completed the client is sent the "new houses" notice once, with how many leads are new. Nothing goes without asking for a lead with no full sheet.
+
+### GET /v1/property/leads
+
+One page in rank order. Query, all optional: `market` (`on`, `off`), `sell` and `profit` (at least this rating), `sell_is` and `profit_is` (exactly this rating: one cell of the board), `council`, `next`, `q` (part of an address or a postcode, however it is typed), `decided` (`interested`, `pass`, `undecided`), `list` (`off`: the leads no longer on the list), `page` (from 1), `per` (50 unless given, 200 at most). An unknown name or value is 422.
+
+```json
+{
+  "leads": [ { "id": "uuid", "address": "12 Example Road", "postcode": "AB1 2CD", "market": "off", "sellRating": 4, "profitRating": 3, "type": "terraced", "floorArea": 85,
+               "price": null, "priceKind": null, "next": "Send a letter", "rank": 1, "onList": true, "hasSheet": false, "decision": null,
+               "open": [ { "type": "letter", "kind": null, "status": "waiting_for_you" } ] } ],
+  "total": 14682, "page": 1, "per": 50, "pages": 294
+}
+```
+
+### GET /v1/property/leads/counts
+
+```json
+{ "counts": { "total": 14682, "offList": 0, "markets": { "on": 414, "off": 14268 },
+              "cells": [ { "market": "off", "sell": 4, "profit": 4, "n": 155 } ],
+              "next": [ { "next": "Send a letter", "n": 12355 } ],
+              "councils": [ { "council": "Wigan", "n": 5000 } ],
+              "version": { "label": "leads_2026-12-03", "complete": true, "at": "ISO" } } }
+```
+
+The counts are of the leads on the list. `cells` has a row for each market, likely-to-sell rating and profit rating that has a lead.
+
+### What a house gains
+
+`GET /v1/property/houses/:id` answers a lead too. The house now also carries `lead` (the lead as imported, or null), `leadVersion`, `onList`; and `sheet`, `price`, `priceKind` and `listVersion` are null for a lead with no sheet (a lead that is not for sale has no price). `GET /v1/property/houses` gains `comingUp: { total, viewings: [ { id, propertyId, at, how, address, postcode } ] }`: the next five viewings booked, of any house or lead.
+
+For a lead with no sheet, an email to the agent is an enquiry or a viewing request only, and only when the list gives the agent's page: 409 `offer_needs_a_sheet`, `no_listing_link`. The agent's address is typed in, as for a house.
+
+### Letters to "The Owner"
+
+`POST /v1/property/houses/:id/letters` body `{ "toTheOwner": true }` drafts a letter addressed to **The Owner** at the house's own address (its street line and postcode, as the list gives them). No title is looked up and no name is held; the template's `{{owner_name}}` reads "Owner" ("Dear Owner,"). It takes no name, address or title number beside it (422). 409 `on_the_market`, `house_passed`, `off_the_list`, `no_house_number`. **Every rule for a letter applies unchanged**: post only, the client's yes on one exact PDF, the locked closing, the do-not-contact list, the privacy wording in live mode, the gateway's rung and daily cap, dry run. A letter gains `toTheOwner` and `batchId`. Typing a name and address from the title into it (`POST /v1/property/letters/:id`) makes it an ordinary letter and asks for the yes again.
+
+### Letters prepared together
+
+- `POST /v1/property/letter-batches` body `{ "n": 1 to 200, "filter": { the names GET /v1/property/leads takes, except market and list } }`, by the client or the owner. For the best-ranked leads that match, are not for sale, are on the list, have a house number, are not passed on, have had no letter and are not on the do-not-contact list, a letter to The Owner is made and put to the gateway to wait for a yes: **one letter at a time, by the same code as a single letter**. 409 `letter_not_ready` (the client's letter still has a part in square brackets, or does not fit a page: none is made), `no_leads_match`, `kill_switch`, `privacy_wording_missing` (live), `recommend_only`, `template_not_valid`, `already_preparing`. Answers `{ "batch" }`.
+- `GET /v1/property/letter-batches/:id` answers `{ "batch": { "id", "asked", "prepared", "stopped", "filter", "count", "first": [ { "id", "propertyId", "status", "recipient": ["The Owner", "12 Example Road", "AB1 2CD"], "body", "payloadHash" } ], "template": { "body", "closing", "smallPrint", "privacySupplied" }, "shownHash", "standing": { "waiting", "approved", "approvedNotSent", "posted", "failed", "setAside", "held" }, "decidedAt", "mode" } }`. `count` is how many letters a yes now would cover; `first` is the first three of them in full, exactly as they would be printed; `template` is the wording they were all made from. **Reading it is what "shown" means**: the hash of what was shown (every covered letter's own hash is in it) is written down against the batch.
+- `POST /v1/property/letter-batches/:id/decision` body `{ "decision": "send", "shownHash": "..." }` or `{ "decision": "dont_send" }`. The client's alone (409 `wrong_account`). A yes is refused unless `shownHash` is the hash last shown **and** still the hash of the letters at that moment: 409 `not_shown`, `not_what_was_shown`, `nothing_to_approve`. It is then given to each letter through the same route as its own button, so each letter's own approval records the yes. Answers `{ "result": { "yes", "posted", "approvedNotSent", "waiting", "waitingFor": { "cap_exceeded": 3 }, "refused", "refusedFor", "note" }, "batch" }`.
+  - **Dry run**: every yes is recorded and used up; nothing is posted (`approvedNotSent`).
+  - **Live**: the gateway carries each one out under the daily cap `letters_per_day`. When the day's cap is used up the rest keep their yes and wait (`waiting`, `cap_exceeded`): pressing again on a later day posts more of them, for as long as the yes lasts (a day from when the letter was prepared). After that the letter is put to wait again when the batch is next read, and needs a new yes.
+  - `dont_send` sets the batch's letters aside (`batch_set_aside`); their leads may be written to another time.
+- `GET /v1/property/letter-batches` answers `{ "batches": [ { "id", "createdAt", "asked", "prepared", "count", "standing", "decidedAt" } ] }`, newest first.
+
+### npm run import-leads
+
+`WH_API_TOKEN=... npm run import-leads -- --file leads.json --version <label> --url http://127.0.0.1:<port> --member <the owner's member id on that runner> [--no-complete] [--allow-remote]`. It sends the file 2,000 leads at a time, marks the version complete, reads the counts back and compares them with the file (exit 1 if they differ). The token is read from the environment and never printed; nothing of any lead is printed. **It refuses any address that is not this machine unless `--allow-remote` is given, and then only over https.**
+
 ## The weekly summary
 
-Written by plain code (no model) on **Fridays at 08:00 in the tenant's time zone** (Europe/London), from the room's own rows: viewings first (see below), houses on the list and new this week, the client's decisions with the reasons for each pass, emails sent, approved in dry run, drafted and failed, letters likewise, and money spent on titles and post. Replies are "not known": the room never reads the client's mailbox. It names houses by address, and never carries an owner's name or address, an agent's email address, or the words of any email or letter.
+Written by plain code (no model) on **Fridays at 08:00 in the tenant's time zone** (Europe/London), from the room's own rows: viewings first (see below), houses on the short list and new this week, the leads (how many, for sale and not, new this week, no longer on the list, and how many at each likely-to-sell rating and each profit rating), the client's decisions with the reasons for each pass, emails sent, approved in dry run, drafted and failed, letters likewise, and money spent on titles and post. Replies are "not known": the room never reads the client's mailbox. It names houses by address, and never carries an owner's name or address, an agent's email address, or the words of any email or letter.
 
 **Viewings** are its first part, because they are what the room is measured by: booked this week (the seven days the summary covers), booked in the last 30 days, booked in total, done so far, and those still to come (booked, and later than the moment the summary is written), each with the house's address and the day and time in the tenant's time zone. At most ten are named; the count is of all of them. "Booked" is counted by when the viewing was written down, and **a viewing that was cancelled is not counted as booked**, in any of the three figures. It says nothing about how a viewing came about or who agreed to it.
+
+**Letters** are counted as prepared (drafted this week), approved (given the client's yes this week, counted from the approvals themselves) and posted; ten at most are named under a heading, with "and N more".
 
 - `GET /v1/property/summaries` answers `{ "summaries": [ { "id", "title", "at" } ] }`, newest first. Each is read with `GET /v1/outputs/:id` (Markdown).
 - `POST /v1/rooms/<floor>:property/run` writes one now (202 `{ "runId" }`; 409 `kill_switch`).

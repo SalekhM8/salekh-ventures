@@ -1252,3 +1252,74 @@ On a house's sheet, a "Viewings" block under the decision: the house's viewings,
 - The buttons were not pressed in a real browser: the routes were called through the site's proxy and the pages rendered with the records in place.
 - Nothing is deployed. Migration 0027 applies to the owner's database too (an empty table), as 0023 to 0026 did. The site reads a house with no `viewings` as having none, so it can go out before or after the runner.
 - A house's card in the list does not say it has a viewing booked; only "Coming up" and the house's own sheet do.
+
+## Client tenant: the room becomes a lead machine, 3 Dec 2026
+
+Built on `client-tenant-mike`, locally only. Nothing was deployed or pushed, no hosted service was touched, no email or letter was sent. The Next.js documentation in `node_modules/next/dist/docs/` was read first (the `use client` directive), as `AGENTS.md` requires.
+
+### State of verification when this was written
+
+Runner: `npm test` on a throwaway Postgres 16: 426 tests, 426 passed (409 were there before; 17 are new, and three that count migrations and tables were brought up to 28 migrations and two new tables). Site: `npm run test:house` 21 of 21 (20 before), `npx tsc --noEmit -p .` clean, `eslint` clean on the changed files. The local end-to-end run (`e2e/house-local.mjs`) passes 18 steps (14 before), with made-up leads and again with the real leads file loaded whole into the throwaway database: 14,682 leads in 8 calls, and every count the site gives is the file's and the list maker's own `summary.json`'s. The pages were looked at from that run at 390 and 1280 wide; the pictures are not in the repository, because they show the client's real addresses.
+
+### LM1. Why: the product is a lead machine, not a short list. The owner's decision
+
+A short list of a few houses with a costed sheet each was the wrong shape. For one client's area the room now holds every house worth holding (thousands), each one rated on the two ratings already agreed (OD1: "Likely to sell" and "Profit", out of five), in rank order, and outreach goes to hundreds. The few at the top are the near-certain buys, hundreds more are strong leads, and the client sees all of it, ranked: the ratings do the sorting, not a cut made on his behalf. The room opens on the leads. The short list and its sheets are still there, one press away, and nothing about them changed.
+
+### LM2. A lead and a house are the same row. Build
+
+Migration 0028. `properties` gains a `lead` (the lead as imported), its version and rank, and the two ratings, the next step and the council copied out so that they can be filtered and counted; `price`, `price_kind`, `sheet` and `list_version` may now be empty. A row has a full sheet (from the short-list import), a lead (from the leads import), or both; the database refuses neither. **So everything a client can do to a house is done to a lead by the same code, the same tables and the same rules**: Interested or Pass, a viewing, an email to the agent, a letter. Nothing was copied and no rule was written twice. The alternative, a separate leads table, would have needed every one of those rules a second time, and a house on both lists would have been two things with two decisions.
+
+- **A lead that is not for sale has no price.** Nobody is asking one. The database holds: for sale means an asking price; not for sale means no price, or the short list's valuation.
+- **The newest import says whether a house is for sale**, whichever list it is. A lead that has left the market has no listing and no agent, as the short list's import already did. A house with a sheet still shows the price its sheet was worked at.
+- **The short-list import and its sheets are unchanged.** `GET /v1/property/houses` lists only rows with a sheet. Tested: same houses, same order, same sheets, with 14 leads beside them and two houses on both.
+- **Indexes** for rank order and for each filter, on leads only. With the real file (14,682 leads): a page in 8 ms, a filtered page in 3 to 20 ms, page 200 in about 55 ms, the counts in about 20 ms. The address search reads the leads of that floor without an index (about 15 ms); if a list grows tenfold that is the first thing to index.
+- **A lead with no full sheet**: an email to the agent is an enquiry or a viewing request only, and only when the list gives the agent's page (a road with no house number is not enough to say which house is meant). An offer is made from a costed sheet. Nothing goes without asking for such a lead: the client's rules for that are read from the sheet, and that code was left as it is.
+
+### LM3. The import. Build
+
+Strict, like the short list's: an unknown field is refused, ratings are whole numbers 1 to 5, the next step is one of the seven, text has length limits, and one bad lead means nothing of that call is stored. Up to 2,000 leads a call under a version label; a later list updates the leads it names and adds new ones; nothing is deleted. A call may mark a version **complete**: from then on a lead it does not name is "no longer on the list", kept and shown as such (its decisions and viewings stay), and nothing can be written to anybody about it, checked before a draft is made, before the yes, and in the moment before anything goes. Completing a version that named nothing, or that is not the newest, is refused, so a slip in the label cannot take every lead off.
+
+- **No person's details, ever.** A lead has no field for a name, a telephone number or an email address, and a sentence with either of the last two written into it is refused. Checked against the real file: 0 of about 68,000 sentences.
+- **Two things the real file needed that the brief did not say.** (1) Six pairs of houses for sale are printed with one address (four are roads with no house number; two have a number and two different agents' pages at different prices). "Known by its address" would have kept one of each pair and lost six listings, so a second house for sale at one printed address is kept as its own lead, told apart by its listing link. Only for houses for sale, so no owner can be written to twice. **Salekh to confirm, or say they should be one.** (2) The file was rebuilt twice during the build: it gained `worth_now`, `done_up_value`, `done_up_from` and `most_to_pay_levels` on leads that are not for sale (told to this build, and added), and then a `price_kind` of `auction guide` on 22 lots (not told; allowed, exactly that value and `asking`, because refusing it would have refused the whole file). The row's own kind stays "asking" for both; the lead says which, and the room shows "auction guide" under the price.
+- **In the file, to put right where it is made:** its `summary.json` lists the council as both "St Helens" and "St. Helens" (the leads themselves use one spelling); and the six pairs above.
+- The owner's job, by a script (`npm run import-leads`), not through the site: a call is up to 4 MB and the site's proxy carries 1 MB. The script refuses any address but this machine unless told otherwise.
+
+### LM4. Letters to "The Owner". The owner's decision; how it was built
+
+A lead that is not for sale may be written to as **"The Owner"** at the house's own address: no title is bought or looked up, and no name is held at all. The recipient is that fixed text; the address is the lead's street line and postcode. Typing a name and address from the title is still possible, on the same draft. **Every guard on a letter is exactly as it was**, and the tests go through each for such a letter: post only (no field for anything else); only for a house that is not for sale; the client's yes on one exact PDF; the locked closing; the do-not-contact list (the house's own address); a house passed on gets none; the privacy wording in live mode; the gateway's rung and daily cap; dry run by default, where the yes is recorded and used up and nothing is posted.
+
+- **The greeting.** The default letter says "Dear {{owner_name}},". For such a letter the placeholder reads "Owner", so it says "Dear Owner,", not "Dear The Owner,". **Wording: Salekh and the client to confirm.**
+- **A lead whose house number is not known gets no such letter** (`no_house_number`): it could not be delivered.
+- **The privacy wording** was written for a letter to a named person ("where their name and address came from"). A letter to The Owner uses no name. The wording is still not written, and is still required before anything is posted for real; whoever writes it should know both kinds of letter exist.
+
+### LM5. Letters prepared together, and the one yes. The owner's decision; how it was built
+
+"Prepare letters for the top N leads that match this filter" (200 at most; not for sale, on the list, with a house number, not passed on, not written to already, not on the do-not-contact list). Each letter is made and put to the gateway **one at a time, by the same code as a single letter**: its own proposal, its own approval, its own PDF. Nothing new can approve or post.
+
+- **What the client is shown before the yes:** how many, the exact final text of the first three (the recipient block, the words, the small print, and the file as it would be printed), and the template they were all made from. Reading the batch is what "shown" means: the runner writes down a hash of what it showed, which has every covered letter's own hash in it.
+- **One yes**, the client's alone, names that hash. It is refused unless it is the hash last shown and still the hash of the letters at that moment (a letter edited since, and the yes is refused until the batch is read again). The yes is then given to each letter through the same route as its own "Post it" button, so the approval, the dry run, the cap and the post are that code's and the gateway's. Tested: eight letters, eight approvals each approved by the client, eight "approved" events.
+- **The cap.** The gateway's daily cap is checked as each letter is carried out. When it is used up the rest keep their yes and wait; nothing is put to the gateway to get round it. They go when the client next presses the button on a later day, **for as long as the yes lasts, which is a day from when the letter was prepared** (the gateway's existing rule for any approval). After that the letter is put to wait again and needs a new yes. Tested live against a stub: a cap of 2, a batch of 5, posted 2, 2 and 1 over three presses, each exactly once and best first.
+- **Not built, and Salekh's to decide:** nothing posts the waiting ones by itself on the next day; the client presses again. A timer that posts on a standing yes is a new way for things to leave, and was not added on this build's own say.
+- **In dry run the cap does not come into it**, as for a single letter: the yes is recorded on every letter and nothing is posted.
+- **"Don't post these"** sets the batch's letters aside with a reason of their own, so those leads can be written to another time. A letter the client refused by itself still means that house gets none from a later batch.
+- **The seeded cap is 5 letters a day** (CT9, a placeholder). For letters by the hundred it has to be set to what Salekh means it to be.
+
+### LM6. The room, the summary and the script. Build
+
+- **The room** (`src/components/property/`): opens on "Your leads": the counts board (for sale and not, by the two ratings; a number shows those leads), the next steps, the filters, the list 50 to a page, and letters prepared together. A lead opened shows both ratings with the reason for each, why it is here, what to watch for, what the photos show, what it is worth and the most to pay by level of works, the agent's page, and the same cards for emails, letters and viewings as a house. No new styles: the designs' own classes. `Leads.tsx`, `LeadSheet.tsx`, and `common.tsx` for what the screens share (moved out of `PropertyRoom.tsx`, not rewritten).
+- **The proxy** passes the leads list's filters on, each held to its own shape, and nothing else in the address. The leads import is not offered through the site at all.
+- **The weekly summary** gains the leads (how many, new this week, no longer on the list, and how many at each rating) and counts letters as prepared, approved and posted; ten at most are named under a heading. "Approved" is counted from the approvals themselves, so a yes still counts if the letter then waited for the cap until the yes ran out. The viewing figures are as they were. The summary page needed no change: it sets out whatever headed lists the runner writes.
+- **`npm run import-leads`**: see `runner/API.md` and `runner/DEPLOY.md` step 6a.
+
+### Not done, and said plainly
+
+- Nothing is deployed. Migration 0028 applies to the owner's database too (new columns on an empty table and two empty tables).
+- The static designs in `white-house/design/property` were not drawn for the leads screens, and design sign-off (standing instruction 9) has not happened for them: they are the existing designs' own pieces, put together.
+- The board and the list were not pressed in a real browser: the routes were called through the site's proxy and the pages rendered with the records in place.
+- No real letter has been posted by any of this: there is still no post provider and no privacy wording.
+
+### Looked wrong in what was already there (noted, not changed)
+
+- **"The latest decision" is the newest by time, then by a random id.** Two decisions on one house in the same instant have no certain order. It cannot happen from one person's presses in practice; a test with a stopped clock showed it.
+- **With the day's cap for letters used up, a new letter cannot even be put to wait for a yes** (`cap_exceeded` when it is drafted): the gateway checks the cap when a thing is proposed as well as when it is carried out. So on a day when the cap has been reached, nothing more can be prepared, alone or together. That is the gateway's rule for every action and was left alone.
+- **The cap counts what was carried out, so in dry run it never bites.** A dry run of 200 letters says all 200 "would have been posted", where a live day with the seeded cap would post 5.
