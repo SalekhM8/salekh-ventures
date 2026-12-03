@@ -9,6 +9,8 @@ import {
 } from "./common.js";
 import { parseList, storeList, type ImportCounts } from "./import.js";
 import { createAuto } from "./auto.js";
+import { createBatches } from "./batches.js";
+import { createLeads, type Lead } from "./leads.js";
 import { createLetters, LETTER_ACTION, privacyWording, setAsideLetters, type LetterView } from "./letters.js";
 import { createNotices } from "./notices.js";
 import { AGENT_EMAIL_ACTION, createMessages, setAsideMessages, type MessageView } from "./messages.js";
@@ -18,7 +20,7 @@ import { createViewings, viewingsByHouse, type ViewingView } from "./viewings.js
 import { gatherWeekly, renderWeekly, weeklyTitle } from "./weekly.js";
 
 /**
- * The Property room as the API sees it: the client's houses, what the client decided about each, the emails and
+ * The Property room as the API sees it: the client's houses and leads, what the client decided about each, the emails and
  * letters drafted for them, the viewings recorded for them, and the weekly summary. Everything here is for ONE tenant with ONE Property floor.
  * A tenant with no Property floor (the owner's own house) has none of it: every call answers 404.
  *
@@ -36,15 +38,20 @@ export interface HouseView {
   postcode: string;
   /** "on": for sale through an estate agent. "off": not on the market. */
   market: "on" | "off";
-  /** Whole pounds: the asking price, or the list's own valuation for a house that is not on the market. */
-  price: number;
-  priceKind: "asking" | "its value today";
+  /** Whole pounds: the asking price, or the list's own valuation for a house that is not on the market. null: a lead that is not for sale has no price. */
+  price: number | null;
+  priceKind: "asking" | "its value today" | null;
   listingUrl: string | null;
   /** The estate agent, when a person has given one. Never looked up. */
   agent: { name: string | null; email: string; source: "import" | "typed" } | null;
-  listVersion: string;
-  /** The house's row from the list file, whole and unchanged: the deal sheet is drawn from this. */
+  listVersion: string | null;
+  /** The house's row from the list file, whole and unchanged: the deal sheet is drawn from this. null: a lead with no full sheet. */
   sheet: unknown;
+  /** The lead as it was imported (the two ratings and the reason for each, the signs, the cautions, the next step). null: a house on the short list only. */
+  lead: Lead | null;
+  /** The version of the leads list that last named it, and whether the newest complete list still does. */
+  leadVersion: string | null;
+  onList: boolean;
   decision: DecisionView | null;
   /** What is in hand for this house: drafts, things waiting for a yes, things approved and not yet gone. */
   open: { type: "email" | "letter"; id: string; kind: string | null; status: string }[];
@@ -54,12 +61,23 @@ export interface HouseView {
 
 export interface DecisionView { decision: "interested" | "pass"; reason: string | null; at: string }
 
-const viewHouse = (row: Row, decision: DecisionView | null, open: HouseView["open"], viewings: ViewingView[]): HouseView => ({
-  id: row.property_id, address: row.address, postcode: row.postcode, market: row.market, price: Number(row.price), priceKind: row.price_kind,
-  listingUrl: row.listing_url ?? null,
-  agent: row.agent_email ? { name: row.agent_name ?? null, email: row.agent_email, source: row.agent_source } : null,
-  listVersion: row.list_version, sheet: row.sheet, decision, open, viewings,
-});
+/**
+ * A house with a sheet always shows a price: the row's own, or (when a later leads list has said it is no longer
+ * for sale at that price) the figure the sheet itself was worked at.
+ */
+const viewHouse = (row: Row, decision: DecisionView | null, open: HouseView["open"], viewings: ViewingView[]): HouseView => {
+  const sheet = row.sheet as { price?: unknown; price_kind?: unknown } | null;
+  const fromSheet = row.price === null && sheet && typeof sheet.price === "number";
+  return {
+    id: row.property_id, address: row.address, postcode: row.postcode, market: row.market,
+    price: row.price !== null ? Number(row.price) : fromSheet ? Number(sheet.price) : null,
+    priceKind: row.price !== null ? row.price_kind : fromSheet ? (sheet.price_kind as HouseView["priceKind"]) : null,
+    listingUrl: row.listing_url ?? null,
+    agent: row.agent_email ? { name: row.agent_name ?? null, email: row.agent_email, source: row.agent_source } : null,
+    listVersion: row.list_version ?? null, sheet: row.sheet ?? null, lead: (row.lead as Lead | null) ?? null, leadVersion: row.lead_version ?? null, onList: row.on_list !== false,
+    decision, open, viewings,
+  };
+};
 
 const MAX_REASON = 1000;
 /** A line from the list's maker saying what the two ratings mean. Kept as a setting, shown once above the houses. */
@@ -87,6 +105,9 @@ export function createProperty(deps: PropertyDeps) {
     return { ok: true, floor: f, actor };
   }
   const NOT_PERMITTED = { status: 403 as const, reason: "not_permitted" };
+  // Leads, and letters prepared together for them. When a list of leads is complete the client is told how many are new: once for the list.
+  const leads = createLeads(deps, { enter, onComplete: async (businessId, added, version) => void (await notices.newHouses(businessId, added, `leads:${version}`)) });
+  const batches = createBatches(deps, { enter, letters });
 
   // ---- the list ----
 
@@ -136,7 +157,10 @@ export function createProperty(deps: PropertyDeps) {
     return map;
   }
 
-  /** Every house, in the list's own order within each tier, with where the room stands: the mode, the mailbox, the post, the wording. */
+  /**
+   * Every house on the short list (those with a full sheet), in the list's own order within each tier, with where the
+   * room stands: the mode, the mailbox, the post, the wording. The leads are read a page at a time, by `leads.list`.
+   */
   async function houses(): Promise<Answer<{ houses: HouseView[]; ratingsNote: string | null; mode: string; mailbox: { connected: boolean; address: string | null }; post: { connected: boolean }; letterWording: { supplied: boolean } }>> {
     const e = await enter();
     if (!e.ok) return e.answer;
@@ -144,7 +168,7 @@ export function createProperty(deps: PropertyDeps) {
     await letters.sync();
     return tx(async (t) => {
       const rows = (await t.query(
-        "select * from properties where business_id = $1 order by coalesce((sheet ->> 'tier')::int, 99), list_position, address_key limit 5000", [e.floor.businessId])).rows;
+        "select * from properties where business_id = $1 and sheet is not null order by coalesce((sheet ->> 'tier')::int, 99), list_position, address_key limit 5000", [e.floor.businessId])).rows;
       const latest = new Map<string, DecisionView>();
       const decided = await t.query(
         "select distinct on (property_id) property_id, decision, reason, created_at from property_decisions where business_id = $1 order by property_id, created_at desc, property_decision_id desc", [e.floor.businessId]);
@@ -217,12 +241,12 @@ export function createProperty(deps: PropertyDeps) {
   }
 
   /** Every decision, newest first, with the address and the reason: for whoever makes the next list. The owner's. */
-  async function decisions(): Promise<Answer<{ decisions: (DecisionView & { propertyId: string; address: string; postcode: string; listVersion: string })[] }>> {
+  async function decisions(): Promise<Answer<{ decisions: (DecisionView & { propertyId: string; address: string; postcode: string; listVersion: string | null })[] }>> {
     const e = await enter();
     if (!e.ok) return e.answer;
     if (!isOwner(e.actor)) return NOT_PERMITTED;
     const rows = await tx((t) => t.query(
-      `select d.decision, d.reason, d.created_at, p.property_id, p.address, p.postcode, p.list_version
+      `select d.decision, d.reason, d.created_at, p.property_id, p.address, p.postcode, coalesce(p.list_version, p.lead_version) as list_version
          from property_decisions d join properties p on p.property_id = d.property_id
         where d.business_id = $1 order by d.created_at desc, d.property_decision_id desc limit 5000`, [e.floor.businessId]));
     return { status: 200, decisions: rows.rows.map((d) => ({ propertyId: d.property_id, address: d.address, postcode: d.postcode, listVersion: d.list_version, decision: d.decision, reason: d.reason ?? null, at: (d.created_at as Date).toISOString() })) };
@@ -381,6 +405,8 @@ export function createProperty(deps: PropertyDeps) {
 
   return {
     floor, importList, houses, house, decide, decisions, setAgent, suppress, setWording, summaries, writeWeekly, decideByApproval, tick, settings, suppressions,
+    importLeads: leads.importLeads, listLeads: leads.list, countLeads: leads.counts,
+    prepareBatch: batches.prepare, viewBatch: batches.view, listBatches: batches.list, decideBatch: batches.decide,
     saveSettings: guarded(auto.save), confirmTemplate: guarded(templates.confirm),
     createMessage: guarded(messages.create), editMessage: guarded(messages.edit), decideMessage: guarded(messages.decide),
     listTemplates: guarded(templates.list), getTemplate: guarded(templates.get), saveTemplate: guarded(templates.save), resetTemplate: guarded(templates.reset), previewTemplate: guarded(templates.preview),

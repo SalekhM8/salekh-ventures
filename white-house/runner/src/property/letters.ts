@@ -25,6 +25,9 @@ export { privacyWording };
  *                                    action's payload, not in any route. A request that carries one is refused
  *   - never a looked-up name         the owner's name and address are typed in by a person from the title; no
  *                                    title details, no proposal (the database refuses the status as well)
+ *   - or to "The Owner"              a letter may instead be addressed to "The Owner" at the house's own address:
+ *                                    no title is looked up and no name is held at all. Every rule here applies to
+ *                                    it exactly as to a letter with a typed name
  *   - what is approved is a file     the PDF is made when the letter is put to wait, kept, and its hash is part
  *                                    of the payload: what would be posted is that file, byte for byte
  *   - the privacy wording            is not written in this code. Until the owner stores the agreed wording the
@@ -47,6 +50,12 @@ export const LETTER_ACTION = postLetterAction.name;
 export const AUTO_LETTER_ACTION = autoLetterAction.name;
 const MAX_BODY = 4000;
 const NAME_PLACEHOLDER = "[the owner's name, from the title]";
+/** Who a letter is addressed to when no name is held: this exact text, at the house's own address. */
+export const THE_OWNER = "The Owner";
+/** What stands in the template's greeting for such a letter: "Dear Owner,". */
+export const OWNER_GREETING = "Owner";
+/** Why a letter was set aside when the batch it was prepared in was not gone ahead with. Its house may be written to again. */
+export const BATCH_SET_ASIDE = "batch_set_aside";
 export const PRIVACY_NOTE = "The privacy wording has not been supplied. This letter carries a placeholder in its place and cannot be posted for real until the wording is agreed.";
 
 export interface LetterDraft { owner_name: string | null; owner_address: string | null; body: string }
@@ -122,6 +131,10 @@ export interface LetterView {
   auto: boolean;
   /** When it will be posted without asking, unless it is stopped first. null: it will not. */
   sendsAt: string | null;
+  /** true: addressed to "The Owner" at the house's own address. No title was looked up and no name is held. */
+  toTheOwner: boolean;
+  /** The batch it was prepared in, when it was prepared with others. */
+  batchId: string | null;
 }
 
 export const payloadOf = (row: Row): { letter_id: string; property_id: string; owner_name: string; owner_address: string; body: string; pdf_sha256: string } | null =>
@@ -143,14 +156,17 @@ export function viewLetter(row: Row, privacySupplied: boolean): LetterView {
     reason: row.status === "sent" ? null : (row.not_sent_reason ?? row.failure ?? null),
     note: row.status === "approved_not_sent" ? DRY_RUN_LETTER_NOTE : null,
     auto: row.auto === true, sendsAt: row.status === "scheduled" && row.auto_send_at ? (row.auto_send_at as Date).toISOString() : null,
+    toTheOwner: row.to_the_owner === true, batchId: row.batch_id ?? null,
   };
 }
 
 /** Why the owner of this house may not be written to now, or null. */
 export async function blockedReason(tx: Tx, propertyId: string, ownerAddress: string | null): Promise<string | null> {
-  const p = (await tx.query("select business_id, market, address, postcode from properties where property_id = $1", [propertyId])).rows[0];
+  const p = (await tx.query("select business_id, market, address, postcode, on_list from properties where property_id = $1", [propertyId])).rows[0];
   if (!p) return "not_found";
   if (p.market !== "off") return "on_the_market";
+  // A lead the newest list no longer names: kept, and nobody is written to about it.
+  if (p.on_list === false) return "off_the_list";
   if ((await latestDecision(tx, propertyId))?.decision === "pass") return "house_passed";
   const keys = [postalKey(`${p.address} ${p.postcode}`), ...(ownerAddress ? [postalKey(ownerAddress)] : [])];
   const suppressed = await tx.query(
@@ -170,6 +186,19 @@ export async function setAsideLetters(tx: Tx, tenantId: string, propertyId: stri
   for (const o of open) {
     await voidFor(tx, tenantId, o.approval_id, reason, now);
     await tx.query("update property_letters set status = 'not_sent', auto_send_at = null, not_sent_reason = $2, updated_at = $3 where property_letter_id = $1", [o.property_letter_id, reason, now]);
+  }
+  return open.length;
+}
+
+/**
+ * Set aside every letter of a batch that has not gone (the client said not to go ahead with the batch). Any yes or
+ * wait for one is withdrawn. The reason says the house was never refused a letter, so it may be written to again.
+ */
+export async function setAsideBatchLetters(tx: Tx, tenantId: string, batchId: string, now: Date): Promise<number> {
+  const open = (await tx.query("select property_letter_id, approval_id from property_letters where batch_id = $1 and status in ('draft', 'scheduled', 'waiting', 'approved', 'approved_not_sent') for update", [batchId])).rows;
+  for (const o of open) {
+    await voidFor(tx, tenantId, o.approval_id, BATCH_SET_ASIDE, now);
+    await tx.query("update property_letters set status = 'not_sent', auto_send_at = null, not_sent_reason = $2, updated_at = $3 where property_letter_id = $1", [o.property_letter_id, BATCH_SET_ASIDE, now]);
   }
   return open.length;
 }
@@ -247,6 +276,8 @@ export function createPostConnector(options: { db: Db; post: PostProvider | null
 type Made = Answer<{ letter: LetterView; held: string | null }>;
 type Decided = Answer<{ result: { status: string; reason?: string; note?: string } }>;
 const ALLOWED = new Set(["ownerName", "ownerAddress", "titleNumber", "body"]);
+/** What a new draft may also carry: that it is to go to "The Owner" at the house's own address. */
+const TO_THE_OWNER = "toTheOwner";
 
 /** The owner's name and address as a person typed them: together or not at all, the address as lines. */
 function checkTitle(b: { ownerName?: unknown; ownerAddress?: unknown; titleNumber?: unknown }): { ok: true; name?: string; address?: string; title?: string | null } | { ok: false; reason: string } {
@@ -343,12 +374,20 @@ export function createLetters(deps: PropertyDeps) {
     return found ? { status: 200, letter: viewLetter(found.row, found.privacy !== null), held } : { status: 404 };
   };
 
-  /** Draft a letter for a house that is not on the market, from its template. Replaces an open one for the same house. */
-  async function create(propertyId: string, body: unknown): Promise<Made> {
+  /**
+   * Draft a letter for a house that is not on the market, from its template. Replaces an open one for the same house.
+   * With `toTheOwner: true` it is addressed to "The Owner" at the house's own address: no title, no name.
+   * `batch` is given only by the code that prepares letters together (property/batches.ts), never by a request.
+   */
+  async function create(propertyId: string, body: unknown, batch: { batchId: string } | null = null): Promise<Made> {
     const b = (body ?? {}) as Record<string, unknown>;
     // Individuals are written to by post only: a request that carries anything else is refused, not quietly trimmed.
-    const extra = Object.keys(b).filter((k) => !ALLOWED.has(k) || k === "body");
+    const extra = Object.keys(b).filter((k) => (!ALLOWED.has(k) && k !== TO_THE_OWNER) || k === "body");
     if (extra.length > 0) return { status: 422, reason: `a letter takes the owner's name, address and title number and nothing else (post only): ${extra.slice(0, 3).join(", ")}` };
+    if (b[TO_THE_OWNER] !== undefined && typeof b[TO_THE_OWNER] !== "boolean") return { status: 422, reason: "toTheOwner must be true or false" };
+    const toTheOwner = b[TO_THE_OWNER] === true;
+    // "The Owner" is instead of a name from the title, never beside one.
+    if (toTheOwner && (b.ownerName !== undefined || b.ownerAddress !== undefined || b.titleNumber !== undefined)) return { status: 422, reason: "a letter to The Owner goes to the house's own address: it takes no name, address or title number" };
     const title = checkTitle(b);
     if (!title.ok) return { status: 422, reason: title.reason };
     if (!isUuid(propertyId)) return { status: 404 };
@@ -361,9 +400,13 @@ export function createLetters(deps: PropertyDeps) {
         const house = (await t.query("select * from properties where property_id = $1 for update", [propertyId])).rows[0];
         if (!house) return { status: 404 };
         if (house.market !== "off") return { status: 409, reason: "on_the_market" };
+        if (house.on_list === false) return { status: 409, reason: "off_the_list" };
         if ((await latestDecision(t, propertyId))?.decision === "pass") return { status: 409, reason: "house_passed" };
         const signer = await clientName(t);
         if (!signer) return { status: 409, reason: "no_client" };
+        // To "The Owner": the house's own address, as the list gives it. A house whose number is not known cannot be posted to.
+        if (toTheOwner && (house.lead as { num?: unknown } | null)?.num === "") return { status: 409, reason: "no_house_number" };
+        const to = toTheOwner ? { name: THE_OWNER, address: `${house.address}\n${house.postcode}` } : { name: title.name ?? null, address: title.address ?? null };
         await lock(t, "property-letters", propertyId);
         const old = (await t.query("select property_letter_id, approval_id from property_letters where property_id = $1 and status in ('draft', 'scheduled', 'waiting', 'approved')", [propertyId])).rows;
         for (const o of old) {
@@ -373,12 +416,12 @@ export function createLetters(deps: PropertyDeps) {
         // The client's own wording if they have saved any, checked again now; then the closing, which is not theirs to change.
         const stored = await templateForDraft(t, house.business_id, "letter");
         if (!stored.ok) return { status: 409, reason: "template_not_valid" };
-        const draft: LetterDraft = { owner_name: title.name ?? null, owner_address: title.address ?? null, body: buildLetter(stored.template, { ownerName: title.name ?? null, address: house.address, postcode: house.postcode, clientName: signer, contact: stored.contact }) };
+        const draft: LetterDraft = { owner_name: to.name, owner_address: to.address, body: buildLetter(stored.template, { ownerName: toTheOwner ? OWNER_GREETING : to.name, address: house.address, postcode: house.postcode, clientName: signer, contact: stored.contact }) };
         await t.query(
-          `insert into property_letters (property_letter_id, tenant_id, business_id, property_id, owner_name, owner_address, title_number, title_entered_by, body, problems, status, created_by, created_at, updated_at)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, 'draft', $11, $12, $12)`,
+          `insert into property_letters (property_letter_id, tenant_id, business_id, property_id, owner_name, owner_address, title_number, title_entered_by, body, problems, status, created_by, created_at, updated_at, to_the_owner, batch_id)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, 'draft', $11, $12, $12, $13, $14)`,
           [id, tenantId, house.business_id, propertyId, draft.owner_name, draft.owner_address, title.title ?? null, draft.owner_name ? actor.memberId : null, draft.body,
-           JSON.stringify(lintLetter(draft, await privacyWording(t, house.business_id), signer)), actor.memberId, now]);
+           JSON.stringify(lintLetter(draft, await privacyWording(t, house.business_id), signer)), actor.memberId, now, toTheOwner, batch?.batchId ?? null]);
         await event(t, house.business_id, "letter_drafted", "A letter to the owner of a house was drafted");
         return { status: 200, ok: true };
       });
@@ -424,12 +467,13 @@ export function createLetters(deps: PropertyDeps) {
       const titleChanged = next.owner_name !== row.owner_name || next.owner_address !== row.owner_address;
       await t.query(
         `update property_letters set owner_name = $2, owner_address = $3, title_number = $4, title_entered_by = $5, body = $6, problems = $7::jsonb, updated_at = $8,
+                to_the_owner = to_the_owner and not $10,
                 status = case when $9 then 'draft' else status end, auto_send_at = case when $9 then null else auto_send_at end, approval_id = case when $9 then null else approval_id end,
                 approved_mode = case when $9 then null else approved_mode end, not_sent_reason = case when $9 then null else not_sent_reason end,
                 pdf = case when $9 then null else pdf end, pdf_sha256 = case when $9 then null else pdf_sha256 end
           where property_letter_id = $1`,
         [id, next.owner_name, next.owner_address, next.title_number, next.owner_name ? (titleChanged ? actor.memberId : row.title_entered_by) : null, next.body,
-         JSON.stringify(lintLetter(next, await privacyWording(t, row.business_id), await clientName(t))), now, payloadChanged]);
+         JSON.stringify(lintLetter(next, await privacyWording(t, row.business_id), await clientName(t))), now, payloadChanged, titleChanged]);
       await event(t, row.business_id, "letter_edited", "A letter to the owner of a house was edited");
       return { status: 200, changed: payloadChanged };
     });

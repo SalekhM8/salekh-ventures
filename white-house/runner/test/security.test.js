@@ -14,7 +14,7 @@ const ALL_TABLES = [
   "prospects", "prospect_events", "suppressions", "fetched_pages", "prospect_competitors", "search_coverage", "enquiries",
   "call_outcomes", "followups", "owner_put_backs", "plans", "instructions", "instruction_updates",
   "properties", "property_decisions", "property_messages", "property_letters", "property_templates", "house_accounts", "house_signups", "property_settings", "property_notices",
-  "property_viewings",
+  "property_viewings", "property_lead_imports", "property_letter_batches",
 ];
 
 /** Two tenants, each with rows in every table. */
@@ -91,6 +91,9 @@ async function fill(w) {
   await h.admin.query(`insert into property_settings (tenant_id, business_id, version, value, changed_by) values ($1, $2, 1, '{}', $3)`, [...t, w.ownerId]);
   await h.admin.query(`insert into property_notices (tenant_id, business_id, kind, notice_key, outcome) values ($1, $2, 'weekly', 'fixture', 'no_sender')`, t);
   await h.admin.query(`insert into property_viewings (tenant_id, business_id, property_id, viewing_at, how, recorded_by) values ($1, $2, $3, '2026-12-05T10:30:00Z', 'owner', $4)`, [...t, house, w.ownerId]);
+  // Leads (0028): a version of the leads list, and a batch of letters prepared together.
+  await h.admin.query(`insert into property_lead_imports (tenant_id, business_id, version, leads, calls) values ($1, $2, 'fixture-leads', 1, 1)`, t);
+  await h.admin.query(`insert into property_letter_batches (tenant_id, business_id, filter, asked, created_by) values ($1, $2, '{}', 3, $3)`, [...t, w.ownerId]);
 }
 
 before(async () => {
@@ -326,6 +329,32 @@ test("the Property room's tables: an individual can only be written to by post, 
   await refuses("update property_viewings set status = 'done'", [], /check constraint/); // done, with nobody and no time against it
   await refuses("insert into property_viewings (tenant_id, business_id, property_id, viewing_at, how, recorded_by) values ($1, $2, $3, now(), 'telephone', $4)", [t, a.businessId, house.property_id, a.ownerId], /check constraint/);
   await refuses("insert into properties (tenant_id, business_id, address, postcode, address_key, market, price, price_kind, sheet, list_version) values ($1, $2, '2 Fixture Row', 'ZZ9 9ZZ', '2 fixture row zz99zz', 'off', 1, 'estimate', '{}', 'fixture')", [t, a.businessId], /check constraint/);
+  // Leads (0028). A row is a house with a sheet, a lead, or both; a house for sale has its asking price; one that is not has none or a valuation;
+  // a lead is whole or absent; only a lead drops off the list; nothing is deleted; the leads tables have no column for a person.
+  const lead = "'{}'::jsonb, 'fixture-leads', 1, 3, 3, 'Hold', now()";
+  const leadColumns = "lead, lead_version, lead_rank, sell_rating, profit_rating, next_step, lead_added_at";
+  const insertLead = (n, columns, values) => `insert into properties (tenant_id, business_id, address, postcode, address_key, market, ${columns}) values ($1, $2, '${n} Fixture Row', 'ZZ9 9ZZ', '${n} fixture row zz99zz', ${values})`;
+  await h.gatewayDb.tx(t, (tx) => tx.query(insertLead(10, leadColumns, `'off', ${lead}`), [t, a.businessId]));
+  await h.gatewayDb.tx(t, (tx) => tx.query(insertLead(11, `price, price_kind, ${leadColumns}`, `'on', 100000, 'asking', ${lead}`), [t, a.businessId]));
+  await refuses(insertLead(12, "price", "'off', null"), [t, a.businessId], /properties_sheet_or_lead_check/);
+  await refuses(insertLead(13, leadColumns, `'on', ${lead}`), [t, a.businessId], /properties_on_market_price_check/);
+  await refuses(insertLead(14, `price, price_kind, ${leadColumns}`, `'off', 100000, 'asking', ${lead}`), [t, a.businessId], /properties_off_market_price_check/);
+  await refuses(insertLead(15, `price, ${leadColumns}`, `'off', 100000, ${lead}`), [t, a.businessId], /properties_price_pair_check/);
+  await refuses(insertLead(16, "lead, lead_version", "'off', '{}', 'fixture-leads'"), [t, a.businessId], /properties_lead_whole_check/);
+  await refuses(insertLead(17, `sheet, ${leadColumns}`, `'off', '{}', ${lead}`), [t, a.businessId], /properties_sheet_version_check/);
+  await refuses(insertLead(18, leadColumns, `'off', ${lead.replace("3, 3", "6, 3")}`), [t, a.businessId], /check constraint/);
+  await refuses("update properties set on_list = false where lead is null", [], /properties_on_list_check/);
+  await refuses("update property_letters set to_the_owner = true", [], /check constraint/); // "The Owner" and no other name
+  await refuses("update property_letter_batches set decided_by = $1, decided_at = now(), decided_hash = repeat('a', 64)", [a.ownerId], /check constraint/); // a yes to a batch that was never shown
+  for (const table of ["property_lead_imports", "property_letter_batches"]) {
+    for (const db of [h.gatewayDb, h.uiDb]) await denied(db, t, `delete from ${table}`);
+    await denied(h.uiDb, t, `update ${table} set tenant_id = tenant_id`);
+    const named = (await rows(h, "select column_name from information_schema.columns where table_schema = 'public' and table_name = $1", [table])).map((r) => r.column_name);
+    assert.deepEqual(named.filter((c) => /name|mail|phone|tel|mobile|sms|whatsapp|note|comment|owner|address/i.test(c)), [], `${table} has no column for a person`);
+  }
+  await denied(h.gatewayDb, t, "update property_lead_imports set version = 'another'");
+  await denied(h.gatewayDb, t, "update property_letter_batches set filter = '{}', asked = 200");
+  await denied(h.uiDb, t, "update properties set on_list = false");
   await refuses("insert into properties (tenant_id, business_id, address, postcode, address_key, market, price, price_kind, sheet, list_version, agent_name, agent_email, agent_source) values ($1, $2, '3 Fixture Row', 'ZZ9 9ZZ', '3 fixture row zz99zz', 'off', 1, 'its value today', '{}', 'fixture', 'Fixture Agents', 'agent@fixture-agents.example.test', 'typed')", [t, a.businessId], /check constraint/);
 });
 
@@ -337,7 +366,7 @@ test("the migration runner applies each file once and notices an edited file", a
   const { migrate } = await import("../dist/migrate.js");
   assert.deepEqual(await migrate({ connectionString: adminUrl() }), []);
   const applied = await rows(h, "select name from schema_migrations order by name");
-  assert.equal(applied.length, 27);
+  assert.equal(applied.length, 28);
   assert.match(applied[0].name, /^0001_/);
   await h.admin.query("update schema_migrations set checksum = 'edited' where name = $1", [applied[7].name]);
   try {

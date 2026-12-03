@@ -31,6 +31,8 @@ const MAX_TRACKED_ADDRESSES = 5000;
 const MAX_BODY_BYTES = 64 * 1024;
 /** The list of houses is one file, sent whole. This limit is for that one route and no other. */
 const MAX_IMPORT_BYTES = 1024 * 1024;
+/** One call of the leads import: up to 2,000 leads. */
+const MAX_LEADS_IMPORT_BYTES = 4 * 1024 * 1024;
 
 function send(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
@@ -70,7 +72,9 @@ export function createRunnerServer(options: ServerOptions = {}): Server {
 
   async function api(req: IncomingMessage, res: ServerResponse, method: string, parts: string[], rt: Runtime, query: URLSearchParams): Promise<void> {
     const isImport = method === "POST" && parts.length === 2 && parts[0] === "property" && parts[1] === "import";
-    const body = method === "POST" ? await readJson(req, isImport ? MAX_IMPORT_BYTES : MAX_BODY_BYTES).catch(() => undefined) : {};
+    // Leads come 2,000 to a call: more than the short list's whole file.
+    const isLeads = method === "POST" && parts.length === 3 && parts[0] === "property" && parts[1] === "leads" && parts[2] === "import";
+    const body = method === "POST" ? await readJson(req, isLeads ? MAX_LEADS_IMPORT_BYTES : isImport ? MAX_IMPORT_BYTES : MAX_BODY_BYTES).catch(() => undefined) : {};
     if (body === undefined) return send(res, 400, { reason: "invalid_json" });
     const [a, b, c] = parts.map((p) => decodeURIComponent(p));
     const route = `${method} ${a}${parts.length > 1 ? "/:id" : ""}${c ? `/${c}` : ""}`;
@@ -209,6 +213,22 @@ export function createRunnerServer(options: ServerOptions = {}): Server {
         return answer(await p.importList(body, query.get("version")), (r) => ({ imported: (r as any).imported }));
       case "GET houses":
         return answer(await p.houses(), ({ status: _s, ...rest }) => rest);
+      case "GET leads":
+        return answer(await p.listLeads(Object.fromEntries(query)), ({ status: _s, ...rest }) => rest);
+      case "GET leads/:id":
+        if (id !== "counts") return send(res, 404, { error: "not_found" });
+        return answer(await p.countLeads(), (r) => ({ counts: (r as any).counts }));
+      case "POST leads/:id":
+        if (id !== "import") return send(res, 404, { error: "not_found" });
+        return answer(await p.importLeads(body), (r) => ({ imported: (r as any).imported }));
+      case "GET letter-batches":
+        return answer(await p.listBatches(), (r) => ({ batches: (r as any).batches }));
+      case "POST letter-batches":
+        return answer(await p.prepareBatch(body), (r) => ({ batch: (r as any).batch }));
+      case "GET letter-batches/:id":
+        return answer(await p.viewBatch(id as string), (r) => ({ batch: (r as any).batch }));
+      case "POST letter-batches/:id/decision":
+        return answer(await p.decideBatch(id as string, body), (r) => ({ result: (r as any).result, batch: (r as any).batch }));
       case "GET houses/:id":
         return answer(await p.house(id as string), ({ status: _s, ...rest }) => rest);
       case "POST houses/:id/decision":

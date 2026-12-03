@@ -164,9 +164,11 @@ export async function askingPrice(tx: Tx, propertyId: string): Promise<number | 
 
 /** Why this house's agent may not be written to now, or null. */
 export async function blockedReason(tx: Tx, propertyId: string, to: string | null): Promise<string | null> {
-  const p = (await tx.query("select business_id, market from properties where property_id = $1", [propertyId])).rows[0];
+  const p = (await tx.query("select business_id, market, on_list from properties where property_id = $1", [propertyId])).rows[0];
   if (!p) return "not_found";
   if (p.market !== "on") return "not_on_the_market";
+  // A lead the newest list no longer names: kept, and nobody is written to about it.
+  if (p.on_list === false) return "off_the_list";
   if ((await latestDecision(tx, propertyId))?.decision === "pass") return "house_passed";
   if (to) {
     const address = to.toLowerCase();
@@ -378,6 +380,12 @@ export function createMessages(deps: PropertyDeps) {
         const house = (await t.query("select * from properties where property_id = $1 for update", [propertyId])).rows[0];
         if (!house) return { status: 404 };
         if (house.market !== "on") return { status: 409, reason: "not_on_the_market" };
+        if (house.on_list === false) return { status: 409, reason: "off_the_list" };
+        // A lead with no full sheet: an enquiry or a viewing request only, and only when the list gives the agent's
+        // own page for it (a road with no house number is not enough to say which house is meant). An offer is made
+        // from a costed sheet.
+        if (!house.sheet && kind === "offer") return { status: 409, reason: "offer_needs_a_sheet" };
+        if (!house.sheet && !house.listing_url) return { status: 409, reason: "no_listing_link" };
         if ((await latestDecision(t, propertyId))?.decision === "pass") return { status: 409, reason: "house_passed" };
         const signer = await clientName(t);
         if (!signer) return { status: 409, reason: "no_client" };

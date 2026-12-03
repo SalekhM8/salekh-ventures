@@ -141,3 +141,29 @@ export function stubMailbox({ address = "client@fixture-client.example.test", un
     async findReplies() { touch("findReplies"); return []; },
   };
 }
+
+const LEAD_STREETS = ["Lark", "Wren", "Heron", "Plover", "Curlew", "Dunlin", "Siskin"];
+const LEAD_COUNCILS = ["Fixtureshire", "Fixture Vale", "Fixtureton"];
+
+/**
+ * One made-up lead, as the leads file gives it. `i` is its place in the list from 0: its rank is i + 1 and its
+ * address is its own. Not for sale unless `market: "on"` is given. Nothing about it is real.
+ */
+export function fixtureLead(i, over = {}) {
+  const market = over.market ?? "off";
+  const pc = `ZZ${(i % 9) + 1} ${(i % 8) + 1}ZZ`;
+  const num = String(i + 1);
+  const base = {
+    market, a: `${num} Fixture ${LEAD_STREETS[i % LEAD_STREETS.length]} Row, ${pc}`, pc, num, type: ["terraced", "semi-detached", "detached"][i % 3], fa: 70 + (i % 40),
+    sell_rating: market === "on" ? 5 : 4 - (i % 4), sell_basis: "A fixture reason for the likely-to-sell rating.",
+    profit_rating: 4 - (i % 4 === 3 ? 3 : i % 3), profit_basis: "A fixture reason for the profit rating.",
+    next: market === "on" ? "Read the photos" : i % 5 === 4 ? "Hold" : "Send a letter", rank: i + 1,
+  };
+  const rest = market === "on"
+    ? { price: 100000 + i * 1000, price_kind: "asking", url: `https://listings.example.test/fixture-${i + 1}`, lists: ["fixture-list"], days_on_market: 10 + i }
+    : { council: LEAD_COUNCILS[i % LEAD_COUNCILS.length], band: "D", certificate_date: "2015-06-01", last_sale: null, signs: ["A fixture sign."], cautions: [], points: 30 };
+  return { ...base, ...rest, ...over };
+}
+
+/** `n` made-up leads in rank order: every seventh is for sale, the rest are not. */
+export const fixtureLeads = (n, from = 0) => Array.from({ length: n }, (_, k) => fixtureLead(from + k, (from + k) % 7 === 6 ? { market: "on" } : {}));
