@@ -7,7 +7,7 @@ process.env.TZ = "Pacific/Kiritimati";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { makeClock } from "./helpers.js";
-import { openClientDb, stubMailbox } from "./property-helpers.js";
+import { fixtureLead, fixtureLeads, openClientDb, stubMailbox } from "./property-helpers.js";
 import { createStubPostProvider } from "../dist/control/connectors/post.js";
 import { createScheduler } from "../dist/scheduler.js";
 
@@ -166,6 +166,8 @@ test("the weekly summary: written by plain code on Friday morning from the room'
     "",
     "## Letters to owners",
     "",
+    "- Prepared: 1",
+    "- Approved: 1",
     "- Posted: 0",
     "- Approved in dry run, not posted: 1",
     "  - 9 Fixture Kestrel Row, ZZ9 9ZZ",
@@ -227,8 +229,110 @@ test("the weekly summary in live mode: what went, and what it cost", async () =>
   const body = (await s.call("GET", `/v1/outputs/${summary.id}`)).body.body;
   assert.ok(!/Dry run/.test(body));
   assert.match(body, /## Emails to estate agents\n\n- Sent: 1\n  - 1 Fixture Alder Row, ZZ1 1ZZ \(offer of £170,000\)\n- Drafted and not yet approved: 0\n- Failed to send: 0\n/);
-  assert.match(body, /## Letters to owners\n\n- Posted: 1\n  - 9 Fixture Kestrel Row, ZZ9 9ZZ\n- Drafted and not yet approved: 0\n- Failed to post: 0\n/);
+  assert.match(body, /## Letters to owners\n\n- Prepared: 1\n- Approved: 1\n- Posted: 1\n  - 9 Fixture Kestrel Row, ZZ9 9ZZ\n- Drafted and not yet approved: 0\n- Failed to post: 0\n/);
   assert.match(body, /## Money spent this week\n\n- Titles: £0\.00\n- Post: £1\.11\n/);
   // The client may read the summaries; a run by hand is the owner's or the client's, not a viewer's.
   assert.equal((await s.call("GET", "/v1/property/summaries", undefined, { as: "client" })).status, 200);
+});
+
+test("the weekly summary with leads: how many by each rating, the letters prepared, approved and posted, the emails sent and the viewings booked", async () => {
+  const client = await db.newClient();
+  const clock = makeClock(new Date("2026-11-30T10:00:00Z")); // a Monday
+  const mailbox = stubMailbox();
+  const post = createStubPostProvider({ costPence: 111 }); // fixture price
+  const s = await db.serve(client, { clock, mode: "live", mailbox, post });
+  await db.withHouses(s);
+  await s.call("POST", "/v1/property/letter-wording", { privacy: "FIXTURE PRIVACY WORDING. Not real wording." }, { as: "owner" });
+  // A list from before the week, then this week's: 40 leads, of which one is new, and one of the old ones is no longer named.
+  const leads = fixtureLeads(40);
+  clock.advance(-14 * 24 * 60 * 60 * 1000);
+  assert.equal((await s.call("POST", "/v1/property/leads/import", { version: "leads-v1", leads: [...leads.slice(0, 39), fixtureLead(90)], complete: true }, { as: "owner" })).status, 200);
+  clock.advance(14 * 24 * 60 * 60 * 1000);
+  assert.deepEqual((await s.call("POST", "/v1/property/leads/import", { version: "leads-v2", leads, complete: true }, { as: "owner" })).body.imported, { version: "leads-v2", total: 40, added: 1, changed: 0, unchanged: 39, onMarket: 5, offMarket: 35, complete: true, dropped: 1 });
+  const list = async (query) => (await s.call("GET", `/v1/property/leads${query}`)).body.leads;
+  // The client's own letter, with nothing left to fill in; a daily cap of 3 letters.
+  await s.call("POST", "/v1/property/templates/letter", { body: "Dear {{owner_name}},\n\nI am writing to ask whether you would consider selling {{address}}. A fixture line." });
+  await db.rows(`insert into config_versions (tenant_id, business_id, kind, key, value, version, changed_by_kind, reason) values ($1, $2, 'cap', 'letters_per_day', '{"limit": 3}', 2, 'system', 'test fixture')`, [client.tenantId, client.businessId]);
+  // Seven letters prepared together and approved with one yes: three are posted today, four keep their yes and wait. One more is drafted alone and not approved.
+  const batch = (await s.call("POST", "/v1/property/letter-batches", { n: 7, filter: {} })).body.batch;
+  const yes = (await s.call("POST", `/v1/property/letter-batches/${batch.id}/decision`, { decision: "send", shownHash: batch.shownHash })).body.result;
+  assert.deepEqual([yes.yes, yes.posted, yes.waiting, yes.waitingFor], [7, 3, 4, { cap_exceeded: 4 }]);
+  const alone = (await list("?market=off&per=200"))[20];
+  // (With the day's cap used up the gateway will not even take another letter to wait for a yes: it stays a draft until tomorrow.)
+  const lone = (await s.call("POST", `/v1/property/houses/${alone.id}/letters`, { toTheOwner: true })).body;
+  assert.deepEqual([lone.letter.status, lone.held], ["draft", "cap_exceeded"]);
+  // An enquiry sent to an agent about a lead that is for sale, and a viewing booked for it.
+  const [forSale] = await list("?market=on");
+  const enquiry = (await s.call("POST", `/v1/property/houses/${forSale.id}/messages`, { kind: "enquire", to: AGENT })).body.message;
+  assert.deepEqual((await s.call("POST", `/v1/property/messages/${enquiry.id}/decision`, { decision: "send", payloadHash: enquiry.payloadHash })).body, { status: "sent" });
+  assert.equal((await s.call("POST", `/v1/property/houses/${forSale.id}/viewings`, { at: "2026-12-05T10:30:00Z", how: "agent" })).status, 200);
+  clock.advance(new Date("2026-12-04T08:00:00Z").getTime() - clock.now().getTime());
+  assert.equal((await s.call("POST", `/v1/rooms/${client.room}/run`, {}, { as: "owner" })).status, 202);
+  await s.runtime.idle();
+  const [summary] = (await s.call("GET", "/v1/property/summaries")).body.summaries;
+  const body = (await s.call("GET", `/v1/outputs/${summary.id}`)).body.body;
+  const sell = (r) => leads.filter((l) => l.sell_rating === r).length;
+  const profit = (r) => leads.filter((l) => l.profit_rating === r).length;
+  assert.ok(body.includes([
+    "## Viewings",
+    "",
+    "- Booked this week: 1",
+    "- Booked in the last 30 days: 1",
+    "- Booked in total: 1",
+    "- Done so far: 0",
+    "- Coming up: 1",
+    "  - 7 Fixture Siskin Row, ZZ7 7ZZ, Saturday 5 December at 10:30",
+    "",
+    "## Houses",
+    "",
+    "- On your list: 18 (8 on the market, 10 not)",
+    "- New this week: 18",
+    "",
+    "## Leads",
+    "",
+    "- On your list: 40 (5 for sale, 35 not)",
+    "- New this week: 1",
+    "- No longer on your list: 1",
+    "- By how likely they are to sell:",
+    `  - 5 of 5: ${sell(5)}`,
+    `  - 4 of 5: ${sell(4)}`,
+    `  - 3 of 5: ${sell(3)}`,
+    `  - 2 of 5: ${sell(2)}`,
+    `  - 1 of 5: ${sell(1)}`,
+    "- By profit:",
+    `  - 4 of 5: ${profit(4)}`,
+    `  - 3 of 5: ${profit(3)}`,
+    `  - 2 of 5: ${profit(2)}`,
+    `  - 1 of 5: ${profit(1)}`,
+    "",
+  ].join("\n")), body);
+  assert.equal(sell(5) + sell(4) + sell(3) + sell(2) + sell(1), 40);
+  assert.match(body, /## Emails to estate agents\n\n- Sent: 1\n  - 7 Fixture Siskin Row, ZZ7 7ZZ \(enquiry\)\n/);
+  const lettersPart = /## Letters to owners\n\n- Prepared: 8\n- Approved: 7\n- Posted: 3\n((?: {2}- .*\n){3})- Drafted and not yet approved: 5\n- Failed to post: 0\n/.exec(body);
+  assert.deepEqual(lettersPart?.[1].trim().split("\n").map((l) => l.trim()).sort(), ["- 1 Fixture Lark Row, ZZ1 1ZZ", "- 2 Fixture Wren Row, ZZ2 2ZZ", "- 3 Fixture Heron Row, ZZ3 3ZZ"], body);
+  assert.match(body, /## Money spent this week\n\n- Titles: £0\.00\n- Post: £3\.33\n/);
+  // (By Friday the four that waited for the day's cap had waited more than a day: their yes ran out, and they are drafts again, with the one drafted alone.)
+  // It names houses by address, and never an owner: a letter to The Owner has no name to leak, and the words of no letter are in it.
+  assert.ok(!/The Owner|Dear |fixture line/i.test(body));
+});
+
+test("a summary names ten letters at most under a heading, and says how many more there are", async () => {
+  const client = await db.newClient();
+  const clock = makeClock(new Date("2026-11-30T10:00:00Z"));
+  const s = await db.serve(client, { clock });
+  await s.call("POST", "/v1/property/leads/import", { version: "leads-v1", leads: fixtureLeads(40), complete: true }, { as: "owner" });
+  await s.call("POST", "/v1/property/templates/letter", { body: "Dear {{owner_name}},\n\nI am writing to ask whether you would consider selling {{address}}. A fixture line." });
+  const batch = (await s.call("POST", "/v1/property/letter-batches", { n: 14, filter: {} })).body.batch;
+  assert.equal((await s.call("POST", `/v1/property/letter-batches/${batch.id}/decision`, { decision: "send", shownHash: batch.shownHash })).body.result.approvedNotSent, 14);
+  clock.advance(new Date("2026-12-04T08:00:00Z").getTime() - clock.now().getTime());
+  assert.equal((await s.call("POST", `/v1/rooms/${client.room}/run`, {}, { as: "owner" })).status, 202);
+  await s.runtime.idle();
+  const [summary] = (await s.call("GET", "/v1/property/summaries")).body.summaries;
+  const body = (await s.call("GET", `/v1/outputs/${summary.id}`)).body.body;
+  const section = body.slice(body.indexOf("## Letters to owners"), body.indexOf("## Money spent"));
+  assert.match(section, /- Prepared: 14\n- Approved: 14\n- Posted: 0\n- Approved in dry run, not posted: 14\n/);
+  assert.equal((section.match(/^ {2}- \d+ Fixture /gm) ?? []).length, 10);
+  assert.match(section, / {2}- and 4 more\n- Drafted and not yet approved: 0\n/);
+  // A room with no leads has no Leads part at all.
+  assert.match(body, /## Leads\n\n- On your list: 40 \(5 for sale, 35 not\)\n- New this week: 40\n- By how likely/);
 });
