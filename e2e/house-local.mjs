@@ -427,6 +427,16 @@ async function main() {
     step(`screenshots of the running pages written to ${path.relative(ROOT, SHOTS)}`);
   }
 
+  // Hold: keep the two runners, the site and both throwaway databases up so a person can look at the room in a browser.
+  // E2E_HOLD names a file that is given the site's address and a fresh sign-in link for the made-up client. Stop the process to end it.
+  if (process.env.E2E_HOLD) {
+    clock += 61_000;
+    const plan = await planSignIn({ email: NEWCOMER }, { env, now: clock, limiter, site: SITE, accounts });
+    writeFileSync(path.resolve(process.env.E2E_HOLD), JSON.stringify({ site: SITE, room: `${SITE}/house/property`, clientLink: plan?.link ?? null }));
+    step(`holding: the site is up at ${SITE}; the sign-in link for the made-up client is in the hold file. Stop this process to shut it down (the databases are then left for the next run to drop).`);
+    await new Promise(() => {});
+  }
+
   // 7b. The pre-flight script, against these runners and this site: every line passes; with the two tokens the wrong
   // way round it fails and says so; and neither run prints a token, the secret or a session.
   const preflight = (over = {}) => new Promise((resolve) => {
