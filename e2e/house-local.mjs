@@ -71,6 +71,8 @@ const SECRET = `e2e-session-secret-${"c".repeat(24)}`;
 const children = [];
 const steps = [];
 const step = (line) => { steps.push(line); console.log(`ok  ${line}`); };
+// Stopping this process stops what it started: the two runners and the site. (The databases are left for the next run to drop.)
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => { for (const child of children) { child.removeAllListeners("exit"); child.kill("SIGTERM"); } process.exit(130); });
 
 const drop = (side) => asAdmin("postgres", async (c) => {
   await c.query(`drop database if exists ${side.database} with (force)`);

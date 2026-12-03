@@ -156,7 +156,7 @@ export function SettingsPanels({ role }: { role: "client" | "owner" }) {
           <label>Profit rating of at least
             <select value={rating} disabled={!canEdit} onChange={(e) => setRating(e.target.value)}><option value="">Not set</option>{[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n} of 5</option>)}</select>
           </label>
-          <label>Only in these postcode areas (empty means any)<input placeholder="WA2, WA9" value={areas} readOnly={!canEdit} onChange={(e) => setAreas(e.target.value.slice(0, 400))} /></label>
+          <label>Only in these postcode areas (empty means any)<input placeholder="First half of a postcode, with commas" value={areas} readOnly={!canEdit} onChange={(e) => setAreas(e.target.value.slice(0, 400))} /></label>
           <label>Wait before sending, in minutes, so you can stop it<input inputMode="numeric" value={wait} readOnly={!canEdit} onChange={(e) => setWait(e.target.value.slice(0, 5))} /></label>
         </div>
         {canEdit && <div className="actions"><button type="button" className="btn primary" disabled={busy} onClick={saveRules}>Save</button></div>}

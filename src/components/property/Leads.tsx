@@ -261,7 +261,7 @@ export function Leads({ role, counts, houses, ratingsNote, dryRun, active, turn,
                 </button>
               ))}
           </div>
-          {tally && <p className="small" style={{ margin: "10px 8px 4px" }}>{tally}</p>}
+          {tally && <p className="small" style={{ margin: "10px 8px 4px" }}>{tally.trim()}</p>}
           {shown && shown.pages > 1 && (
             <div className="actions" style={{ margin: "8px 8px 6px", gap: 18 }}>
               <button type="button" className="linkbtn" disabled={shown.page <= 1} onClick={() => setPage(shown.page - 1)}>Previous</button>

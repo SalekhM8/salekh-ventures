@@ -1323,3 +1323,33 @@ A lead that is not for sale may be written to as **"The Owner"** at the house's 
 - **"The latest decision" is the newest by time, then by a random id.** Two decisions on one house in the same instant have no certain order. It cannot happen from one person's presses in practice; a test with a stopped clock showed it.
 - **With the day's cap for letters used up, a new letter cannot even be put to wait for a yes** (`cap_exceeded` when it is drafted): the gateway checks the cap when a thing is proposed as well as when it is carried out. So on a day when the cap has been reached, nothing more can be prepared, alone or together. That is the gateway's rule for every action and was left alone.
 - **The cap counts what was carried out, so in dry run it never bites.** A dry run of 200 letters says all 200 "would have been posted", where a live day with the seeded cap would post 5.
+
+## The room's look and layout: the approved mock-up  (3 Dec 2026)
+
+### RL1. Why. The owner's decision
+
+The owner rejected the flat look of the first leads screens and approved a mock-up of the Leads screen (`strategy/property/demo/leads_mockup.html`, whose styles come from `demo/index.html`). The room's screens were rebuilt to it. Nothing under the screens changed except one read-only route (RL3).
+
+### RL2. One page, a top bar, four tabs. Build
+
+- `src/app/house/property/property.css` is the mock-up's own stylesheet, rule for rule, under `.prop` (which stands where the mock-up has `<body>`). The room's serif is Fraunces with its optical-size axis, as the mock-up loads it (`frauncesOptical` in `src/lib/fonts.ts`); it takes the place of `--font-fraunces` inside the room only, so the house page is as it was. The site's own pointer ring is put away inside the room.
+- **Today** (`Today.tsx`, `Summary.tsx`): what waits for a yes (letters prepared together as one thing; single letters and emails), viewings coming up, the dry-run and stopped notices, and the weekly summary with the earlier weeks in a chooser.
+- **Leads** (`Leads.tsx`, `LeadSheet.tsx`, `Cards.tsx`): the mock-up. The list on the left a page of 50 at a time, the chosen house's sheet on the right, loaded without leaving the page; `?house=` and `?batch=` still open one. Letters prepared together take the sheet's place while they are read. The short list and the leads no longer on the list are reached from a panel under the list. A house on the short list opens in the same sheet, with its full costed sheet.
+- **Pipeline** (`Pipeline.tsx`): the houses the client has done something about, by where each stands.
+- **Settings** (`Settings.tsx`, `Templates.tsx`): the settings, and "Your wording" beside them.
+- `/house/property/settings`, `/templates` and `/summary` still answer: each opens the room on that tab. Sign-in, pending, sign-ups and the owner's panel are in the same look.
+- "For sale" and "Auction" are told apart in the browser, from the kind of price each house for sale carries: the runner files both as for sale. Choosing either reads every house for sale that matches (a few hundred) and cuts it there.
+
+### RL3. `GET /v1/property/pipeline`. Build
+
+Read only (see `runner/API.md`): eight stages, a count and the newest 50 houses of each. It is what the Pipeline tab shows, and where the Today tab finds the single letters and emails that wait for a yes (no other route lists those for leads). Allowed through the site's proxy for the client and the owner. Four tests.
+
+### Not done, and said plainly
+
+- **"Your notes" on a house is not built.** The mock-up has the box; the runner has nowhere to keep a note (and refuses one on a viewing, on purpose: a note is where a person's details would end up). It needs a decision and a route that writes.
+- **A row of the list does not say the most to pay.** The mock-up's rows read "Asking £110,000 · most to pay £112,000" and "Most to pay £117,000 to £145,000". `GET /v1/property/leads` does not carry those figures, so a row gives the asking or guide price, and for a house that is not for sale its next step. The sheet has every figure.
+- **No sort.** The runner gives the list in rank order only, so the mock-up's sort chooser was left out.
+- **"Ready for a letter" is counted by next step**: the houses in view that are not for sale and whose next step is a letter. It is the list maker's own figure on a new list, and it does not fall as letters are written, because the list route cannot be asked for "has had no letter". Preparing letters skips houses already written to, as before.
+- **What the two ratings mean** is the mock-up's own key, kept in the site, unless the room's list carries its own note. If the list maker changes what a rating means, the key must be changed with it.
+- **No Inbox.** The runner does not read the client's mailbox and keeps no reply, so there are no conversations to show.
+- The filters by next step and by decision, and the board of counts by rating, are gone from the Leads screen (the Pipeline tab is where decided houses are). The static designs in `white-house/design/property` are of the old look.
