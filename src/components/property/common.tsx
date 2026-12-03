@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 
 export type Role = "client" | "owner";
-export type Tab = "today" | "leads" | "pipeline" | "settings";
+export type Tab = "today" | "leads" | "inbox" | "pipeline" | "settings";
 export interface Decision { decision: "interested" | "pass"; reason: string | null; at: string }
 export interface Viewing { id: string; at: string; how: "agent" | "open" | "owner"; status: "booked" | "done" | "cancelled" }
 export interface OpenItem { type: "email" | "letter"; id?: string; kind: string | null; status: string }
@@ -28,7 +28,7 @@ export interface Lead {
 /** One lead in the list. */
 export interface LeadRow {
   id: string; address: string; postcode: string; market: "on" | "off"; sellRating: number; profitRating: number; type: string | null; floorArea: number | null;
-  price: number | null; priceKind?: string | null; next: string; rank: number; onList: boolean; hasSheet: boolean; decision: "interested" | "pass" | null; open: OpenItem[];
+  price: number | null; priceKind?: string | null; mostToPay?: number | null; mostToPayLow?: number | null; mostToPayHigh?: number | null; doneUpValue?: number | null; next: string; rank: number; onList: boolean; hasSheet: boolean; decision: "interested" | "pass" | null; open: OpenItem[];
 }
 
 export interface LeadCounts {
@@ -48,11 +48,20 @@ export interface Opened {
 }
 /** A house on the short list: it has a full sheet, and so a price. */
 export interface House extends Opened { price: number; priceKind: string; sheet: Sheet }
-export interface Message { id: string; kind: "enquire" | "viewing" | "offer"; status: string; to: { name: string | null; email: string } | null; subject: string; body: string; offerAmount: number | null; problems: string[]; warnings: string[]; payloadHash: string | null; reason: string | null; note: string | null; auto?: boolean; sendsAt?: string | null }
-export interface Letter { auto?: boolean; sendsAt?: string | null; toTheOwner?: boolean; id: string; status: string; ownerName: string | null; ownerAddress: string | null; titleNumber: string | null; body: string; problems: string[]; notes: string[]; payloadHash: string | null; reason: string | null; note: string | null }
-export interface Detail { house: Opened; decisions: Decision[]; messages: Message[]; letters: Letter[] }
+export interface Message { createdAt?: string; sentAt?: string | null; id: string; kind: "enquire" | "viewing" | "offer"; status: string; to: { name: string | null; email: string } | null; subject: string; body: string; offerAmount: number | null; problems: string[]; warnings: string[]; payloadHash: string | null; reason: string | null; note: string | null; auto?: boolean; sendsAt?: string | null }
+export interface Letter { createdAt?: string; sentAt?: string | null; auto?: boolean; sendsAt?: string | null; toTheOwner?: boolean; id: string; status: string; ownerName: string | null; ownerAddress: string | null; titleNumber: string | null; body: string; problems: string[]; notes: string[]; payloadHash: string | null; reason: string | null; note: string | null }
+/** A reply the client heard back about a house, as they wrote it down. */
+export interface Reply { id: string; propertyId: string; at: string; how: "phone" | "email" | "post" | "in_person" | "text"; from: "owner" | "agent"; said: string; source: string; recordedAt: string; dealtAt: string | null; mayChange: boolean }
+export interface Note { text: string; savedAt: string }
+export interface Detail { house: Opened; decisions: Decision[]; messages: Message[]; letters: Letter[]; replies?: Reply[]; needsReply?: boolean; note?: Note | null }
+/** One conversation in the inbox: a house the client has written about or heard back on. */
+export interface Conversation {
+  id: string; address: string; postcode: string; market: "on" | "off"; priceKind: string | null; needsReply: boolean; at: string; emails: number; letters: number; replies: number;
+  last: { type: "email" | "letter" | "reply"; kind: string | null; status: string | null; how: string | null; from: string | null; text: string | null };
+}
+export interface InboxList { conversations: Conversation[]; total: number; needsReply: number; shown: number }
 export interface ComingUp { total: number; viewings: { id: string; propertyId: string; at: string; how: string; address: string; postcode: string }[] }
-export interface Listing { houses: House[]; comingUp?: ComingUp; ratingsNote?: string | null; mode: "dry_run" | "live"; mailbox: { connected: boolean }; post: { connected: boolean } }
+export interface Listing { houses: House[]; comingUp?: ComingUp; ratingsNote?: string | null; area?: string | null; mode: "dry_run" | "live"; mailbox: { connected: boolean }; post: { connected: boolean } }
 
 export interface BatchLetter { id: string; propertyId: string; status: string; recipient: string[]; body: string; payloadHash: string | null }
 export interface Batch {
@@ -63,9 +72,9 @@ export interface Batch {
 }
 export interface BatchLine { id: string; count: number; prepared: number; createdAt: string }
 
-export type Stage = "waiting" | "interested" | "draft" | "letter_approved" | "email_approved" | "viewing_booked" | "viewed" | "passed";
+export type Stage = "waiting" | "interested" | "draft" | "letter_approved" | "email_approved" | "replied" | "viewing_booked" | "viewed" | "passed";
 export interface PipelineHouse {
-  id: string; address: string; postcode: string; market: "on" | "off"; priceKind: string | null; decision: "interested" | "pass" | null;
+  id: string; address: string; postcode: string; market: "on" | "off"; priceKind: string | null; decision: "interested" | "pass" | null; needsReply?: boolean;
   items: { type: "email" | "letter"; kind: string | null; status: string; batchId: string | null }[]; viewings: { at: string; status: "booked" | "done" }[]; at: string;
 }
 export interface Pipeline { stages: { stage: Stage; count: number; houses: PipelineHouse[] }[]; shown: number }
@@ -74,6 +83,9 @@ export const gbp = (n: number) => `£${Math.round(n).toLocaleString("en-GB")}`;
 export const count = (n: number) => n.toLocaleString("en-GB");
 export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export const plural = (n: number, one: string, many = `${one}s`) => `${count(n)} ${n === 1 ? one : many}`;
+/** A council's name as it is printed: "St Helens", without the list's full stop. */
+export const place = (name: string) => name.replace(/\bSt\.(?=\s)/g, "St");
+export const HOW_REPLY: Record<string, string> = { phone: "by phone", email: "by email", post: "by post", in_person: "in person", text: "by text" };
 export const isId = (s: string | null | undefined): s is string => typeof s === "string" && /^[0-9a-f-]{36}$/i.test(s);
 
 /** For sale, at auction, or not on the market: the pill's colour and its words, as the mock-up has them. */

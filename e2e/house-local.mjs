@@ -21,8 +21,10 @@
 // Show: E2E_SHOW=<file> with E2E_LEADS_FILE=<a real leads file> is for showing the room to a person. It sets up the
 // databases, the runners and the site, signs the made-up client up and in, loads ONLY that leads file (no fixture
 // houses, no decisions, no emails, letters or viewings: nothing made up is put in the room), and then holds as above.
-// E2E_CLIENT_SLUG and E2E_CLIENT_NAME name the room on screen (the word beside the wordmark, and the name under a
-// letter); without them they are "e2e-client" and "E2E Client". E2E_LEADS_VERSION names the list ("e2e-leads-v1").
+// E2E_ROOM_AREA is the small word beside the wordmark ("North West"): the owner sets it through the site, as for a
+// real room. Without it nothing is shown there. E2E_CLIENT_NAME is the name under a letter ("E2E Client" without it).
+// E2E_CLIENT_SLUG is the tenant's own name, which no screen shows. E2E_LEADS_VERSION names the list ("e2e-leads-v1").
+// The room holds no reply, no note and nothing else that a person did not put there.
 // While it holds, `kill -USR2 <pid>` (the pid is in the file) starts the site again, to pick up a new `next build`.
 //
 // The one thing it cannot do is receive an email. Where the site would email a sign-in link, the link is made here
@@ -52,6 +54,7 @@ const CLIENT_SLUG = process.env.E2E_CLIENT_SLUG ?? "e2e-client";
 const CLIENT_NAME = process.env.E2E_CLIENT_NAME ?? "E2E Client";
 if (!/^[a-z][a-z0-9-]{1,30}$/.test(CLIENT_SLUG) || CLIENT_SLUG === "e2e-owner") throw new Error("E2E_CLIENT_SLUG must be lower case letters, digits and hyphens.");
 const LEADS_VERSION = process.env.E2E_LEADS_VERSION ?? "e2e-leads-v1";
+const ROOM_AREA = process.env.E2E_ROOM_AREA?.trim() || null;
 const require = createRequire(import.meta.url);
 const lib = (name) => require(path.join(ROOT, ".house-test", `${name}.js`));
 const { makeSession, checkLinkToken } = lib("houseAuth");
@@ -225,6 +228,13 @@ async function main() {
     await new Promise(() => {});
   };
 
+  // The small word beside the wordmark: the owner's to set, through the site. The client cannot.
+  assert.equal((await api(client.cookie, "POST", "v1/property/area", { area: "Anywhere" })).status, 404, "the area is the owner's to set");
+  if (ROOM_AREA) {
+    assert.deepEqual((await api(ownerThere, "POST", "v1/property/area", { area: ROOM_AREA })).json, { ok: true, area: ROOM_AREA });
+    assert.equal((await api(client.cookie, "GET", "v1/property/houses")).json.area, ROOM_AREA);
+  } else assert.equal((await api(client.cookie, "GET", "v1/property/houses")).json.area, null);
+
   // Show: the room with one real leads file in it and nothing else. Nothing made up is put beside it.
   if (SHOW) {
     const loaded = await importLeads(["--url", `http://127.0.0.1:${clientPort}`]);
@@ -239,9 +249,11 @@ async function main() {
     }
     const inRoom = (await asAdmin(CLIENT.database, (c) => c.query(`select (select count(*)::int from properties) as houses, (select count(*)::int from properties where sheet is not null) as sheets,
       (select count(*)::int from property_decisions) as decisions, (select count(*)::int from property_messages) as emails, (select count(*)::int from property_letters) as letters,
-      (select count(*)::int from property_viewings) as viewings, (select count(*)::int from approvals) as approvals`))).rows[0];
-    assert.deepEqual(inRoom, { houses: fileLeads.length, sheets: 0, decisions: 0, emails: 0, letters: 0, viewings: 0, approvals: 0 }, "nothing but the leads file is in the room");
-    step(`show: ${fileLeads.length} leads from the file named, and nothing else, are in the room (no fixture house, decision, email, letter or viewing)`);
+      (select count(*)::int from property_viewings) as viewings, (select count(*)::int from approvals) as approvals,
+      (select count(*)::int from property_replies) as replies, (select count(*)::int from property_notes) as notes`))).rows[0];
+    assert.deepEqual(inRoom, { houses: fileLeads.length, sheets: 0, decisions: 0, emails: 0, letters: 0, viewings: 0, approvals: 0, replies: 0, notes: 0 }, "nothing but the leads file is in the room");
+    assert.deepEqual([(await api(client.cookie, "GET", "v1/property/inbox")).json.total, (await api(client.cookie, "GET", "v1/property/pipeline")).json.stages.every((st) => st.count === 0)], [0, true]);
+    step(`show: ${fileLeads.length} leads from the file named, and nothing else, are in the room (no fixture house, decision, email, letter, viewing, reply or note)`);
     await hold(SHOW, "show");
   }
 
@@ -417,14 +429,14 @@ async function main() {
   // Where each house stands, read through the site by the client and by the owner; nobody else, and nothing can be sent to it.
   const pipeline = (await api(client.cookie, "GET", "v1/property/pipeline")).json;
   const stageOf = Object.fromEntries(pipeline.stages.map((st) => [st.stage, st]));
-  assert.deepEqual(pipeline.stages.map((st) => st.stage), ["waiting", "interested", "draft", "letter_approved", "email_approved", "viewing_booked", "viewed", "passed"]);
+  assert.deepEqual(pipeline.stages.map((st) => st.stage), ["waiting", "interested", "draft", "letter_approved", "email_approved", "replied", "viewing_booked", "viewed", "passed"]);
   assert.deepEqual([stageOf.passed.count, stageOf.passed.houses.map((h) => h.id).sort()], [2, [on[3].id, leadB.id].sort()]);
   // Twelve letters approved together; the one approved by itself is for a house that also has a viewing booked, which is where that house stands.
   assert.deepEqual([stageOf.viewed.houses.map((h) => h.id), stageOf.letter_approved.count, stageOf.viewing_booked.houses.some((h) => h.id === off[0].id), stageOf.waiting.count >= 6], [[on[1].id], 12, true, true]);
   assert.ok(stageOf.waiting.houses.filter((h) => h.items.some((i) => i.batchId === waitingBatch.id)).length === 5, "the letters prepared together say which batch they are of");
   assert.deepEqual((await api(ownerThere, "GET", "v1/property/pipeline")).json, pipeline);
   assert.deepEqual([(await api(pending.cookie, "GET", "v1/property/pipeline")).status, (await api(client.cookie, "POST", "v1/property/pipeline", {})).status], [404, 404]);
-  step("the pipeline through the site: eight places, each house in one; the same for the client and the owner; nothing can be sent to it");
+  step("the pipeline through the site: nine places, each house in one; the same for the client and the owner; nothing can be sent to it");
 
   // The summary, written again now that there are leads.
   assert.equal((await api(ownerThere, "POST", `v1/rooms/${CLIENT.slug}-property:property/run`, {})).status, 202);
@@ -437,6 +449,52 @@ async function main() {
   assert.match(withLeads, new RegExp(`## Leads\\n\\n- On your list: ${fileLeads.length.toLocaleString("en-GB")} \\(`));
   assert.match(withLeads, /## Letters to owners\n\n- Prepared: 19\n- Approved: 13\n- Posted: 0\n/);
   step("the weekly summary now counts the leads by rating, and the letters prepared, approved and posted");
+
+  // 5e. The Inbox: replies written down through the site, what needs a reply, a note on a house, and the list's orders.
+  const reply = (who, id, body) => api(who, "POST", `v1/property/houses/${id}/replies`, body);
+  const justNow = () => new Date().toISOString();
+  assert.deepEqual((await api(client.cookie, "GET", "v1/property/inbox")).json.needsReply, 0);
+  // The owner rang about the house the client wrote to: it needs a reply.
+  const rang = await reply(client.cookie, leadA.id, { at: justNow(), how: "phone", from: "owner", said: "Rang to say they might sell in the spring, and asked what we would pay." });
+  assert.deepEqual([rang.status, rang.json.reply.how, rang.json.reply.source, rang.json.reply.mayChange], [200, "phone", "recorded", true]);
+  assert.equal((await reply(client.cookie, leadA.id, { at: justNow(), how: "phone", from: "owner", said: "x", name: "E2E Name" })).status, 422, "there is nowhere to put a name");
+  assert.equal((await reply(pending.cookie, leadA.id, { at: justNow(), how: "phone", from: "owner", said: "x" })).status, 404);
+  // The agent wrote back about a house that is for sale (typed in by the owner of the house, for the client): dealt with.
+  const wrote = (await reply(ownerThere, onLeads[0].id, { at: justNow(), how: "email", from: "agent", said: "Still available. Viewings are on Saturdays." })).json.reply;
+  assert.equal((await api(client.cookie, "POST", `v1/property/replies/${wrote.id}`, { said: "Still available. Viewings are on Saturday mornings." })).json.reply.said, "Still available. Viewings are on Saturday mornings.");
+  assert.deepEqual((await api(client.cookie, "POST", `v1/property/houses/${onLeads[0].id}/dealt-with`, {})).json, { ok: true, replies: 1 });
+  // A reply by post to one of the letters approved together: dealt with, so the house stands at "replied".
+  const answered = batch.first[1].propertyId;
+  assert.equal((await reply(client.cookie, answered, { at: justNow(), how: "post", from: "owner", said: "Wrote back to say not this year." })).status, 200);
+  assert.equal((await api(client.cookie, "POST", `v1/property/houses/${answered}/dealt-with`, {})).status, 200);
+  // A reply that led to a viewing: recording the viewing answers it.
+  assert.equal((await reply(client.cookie, leadC.id, { at: justNow(), how: "phone", from: "owner", said: "Come and have a look next week." })).status, 200);
+  assert.equal((await api(client.cookie, "POST", `v1/property/houses/${leadC.id}/viewings`, { at: inDays(6), how: "owner" })).status, 200);
+  // One typed by mistake, taken away again.
+  const slip = (await reply(client.cookie, leadC.id, { at: justNow(), how: "text", from: "owner", said: "Typed against the wrong house." })).json.reply;
+  assert.equal((await api(client.cookie, "POST", `v1/property/replies/${slip.id}/remove`, {})).status, 200);
+  const box = (await api(client.cookie, "GET", "v1/property/inbox")).json;
+  assert.deepEqual([box.needsReply, box.conversations[0].id, box.conversations[0].needsReply, box.conversations.filter((c) => c.replies > 0).length], [1, leadA.id, true, 4]);
+  assert.deepEqual((await api(ownerThere, "GET", "v1/property/inbox")).json, box);
+  const talked = (await api(client.cookie, "GET", `v1/property/houses/${leadA.id}`)).json;
+  assert.deepEqual([talked.needsReply, talked.replies.length, (await api(client.cookie, "GET", `v1/property/houses/${leadC.id}`)).json.replies.length], [true, 1, 1]);
+  const after = Object.fromEntries((await api(client.cookie, "GET", "v1/property/pipeline")).json.stages.map((st) => [st.stage, st.houses]));
+  assert.deepEqual([after.replied.map((h) => [h.id, h.needsReply]), after.viewing_booked.some((h) => h.id === leadC.id), after.waiting.find((h) => h.id === leadA.id).needsReply], [[[answered, false]], true, true]);
+  // The client's note on a house.
+  assert.deepEqual((await api(client.cookie, "POST", `v1/property/houses/${leadA.id}/note`, { note: "Corner plot. Ask about the side access." })).json.note.text, "Corner plot. Ask about the side access.");
+  assert.equal((await api(client.cookie, "GET", `v1/property/houses/${leadA.id}`)).json.note.text, "Corner plot. Ask about the side access.");
+  assert.equal((await api(client.cookie, "POST", `v1/property/houses/${leadA.id}/note`, { note: "x".repeat(4001) })).status, 422);
+  // The list's money line and its orders; a count of letters that falls as they are written.
+  const byRoom = (await api(client.cookie, "GET", "v1/property/leads?sort=room&market=on")).json;
+  assert.deepEqual([byRoom.leads.length, Object.hasOwn(byRoom.leads[0], "mostToPay"), Object.hasOwn(byRoom.leads[0], "mostToPayLow"), (await api(client.cookie, "GET", "v1/property/leads?sort=value")).status, (await api(client.cookie, "GET", "v1/property/leads?sort=price")).status], [50, true, true, 200, 404]);
+  const letterLeads = fileLeads.filter((l) => l.market === "off" && l.next === "Send a letter" && l.num !== "").length;
+  const readyNow = (await api(client.cookie, "GET", "v1/property/leads?ready=letter&next=Send%20a%20letter&per=1")).json.total;
+  const written = (await asAdmin(CLIENT.database, (c) => c.query("select count(distinct l.property_id)::int as n from property_letters l join properties p on p.property_id = l.property_id where p.lead is not null and p.next_step = 'Send a letter'"))).rows[0].n;
+  assert.ok(written > 0 && readyNow < letterLeads && readyNow >= letterLeads - written - 1, `${readyNow} ready of ${letterLeads}, ${written} written to`);
+  // None of it reached the summary's words or an event.
+  const leaked = (await asAdmin(CLIENT.database, (c) => c.query("select (select count(*)::int from events where payload::text ~ 'sell in the spring|Saturday mornings|not this year|look next week|side access' or summary ~ 'sell in the spring|Saturday mornings|not this year|look next week|side access') as events, (select count(*)::int from outputs where body ~ 'sell in the spring|Saturday mornings|not this year|look next week|side access') as outputs"))).rows[0];
+  assert.deepEqual(leaked, { events: 0, outputs: 0 });
+  step("the inbox through the site: replies written down by the client and by the owner for them, corrected, dealt with and taken away; one conversation needs a reply; a note saved; the list sorted; the count of letters falls as they are written; no word of a reply or a note is in an event or a summary");
 
   // 6. Isolation: the client's session reaches nothing of the owner's, by the site.
   const ownerEventsBefore = (await asAdmin(OWNER.database, (c) => c.query("select coalesce(max(seq), 0)::int as n from events"))).rows[0].n;
@@ -500,6 +558,9 @@ async function main() {
     await shoot("running-11-passed", `/house/property?house=${on[3].id}`, client.cookie, [5200, 2400]);
     await shoot("running-12-today", "/house/property?tab=today", client.cookie, [4200, 2600]);
     await shoot("running-13-pipeline", "/house/property?tab=pipeline", client.cookie, [3600, 2400]);
+    await shoot("running-18-inbox", "/house/property?tab=inbox", client.cookie, [1700, 1100]);
+    await shoot("running-19-inbox-letter-and-reply", `/house/property?tab=inbox&house=${answered}`, client.cookie, [1700, 1100]);
+    await shoot("running-20-inbox-agent", `/house/property?tab=inbox&house=${onLeads[0].id}`, client.cookie, [1700, 1100]);
     await shoot("running-14-settings", "/house/property/settings", client.cookie, [4600, 3000]);
     await shoot("running-15-your-wording", "/house/property/templates", client.cookie, [2400, 1800]);
     await shoot("running-16-owner-sign-ups", "/house/accounts", owner, [900, 800]);

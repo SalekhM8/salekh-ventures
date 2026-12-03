@@ -11,14 +11,15 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BatchPanel } from "./Cards";
-import { api, cap, count, dayOf, gbp, isId, kindOf, plural, Seg, standing, why, type Batch, type BatchLine, type House, type LeadCounts, type LeadRow, type Role } from "./common";
+import { api, cap, count, dayOf, gbp, isId, kindOf, place, plural, Seg, standing, why, type Batch, type BatchLine, type House, type LeadCounts, type LeadRow, type Role } from "./common";
 import { HouseSheet } from "./LeadSheet";
 
 type Kind = "all" | "sale" | "auc" | "off";
 /** The leads; the short list (houses with a full costed sheet); or the leads no longer on the list. */
 type View = "leads" | "short" | "gone";
-interface Filter { kind: Kind; sell: string; profit: string; council: string; q: string; view: View }
-const EMPTY: Filter = { kind: "all", sell: "", profit: "", council: "", q: "", view: "leads" };
+type Sort = "rank" | "room" | "value";
+interface Filter { kind: Kind; sell: string; profit: string; council: string; sort: Sort; q: string; view: View }
+const EMPTY: Filter = { kind: "all", sell: "", profit: "", council: "", sort: "rank", q: "", view: "leads" };
 interface Page { leads: LeadRow[]; total: number; page: number; per: number; pages: number }
 interface Shown { rows: RowView[]; total: number; pages: number; page: number }
 interface RowView { id: string; address: string; kind: ["g" | "w" | "q", string]; about: string; line: string; sell: number | null; profit: number | null }
@@ -38,14 +39,21 @@ function base(f: Filter): Record<string, string> {
   if (f.view === "gone") q.list = "off";
   return q;
 }
+/** The same, with the order the list is read in. */
+function asked(f: Filter): Record<string, string> {
+  return f.sort === "rank" ? base(f) : { ...base(f), sort: f.sort };
+}
 
 function leadRow(l: LeadRow): RowView {
   const state = standing(l.open, l.decision);
   const price = l.price !== null ? `${l.priceKind === "auction guide" ? "Guide" : "Asking"} ${gbp(l.price)}` : null;
-  const next = l.next !== "None" ? `Next: ${l.next.toLowerCase()}` : null;
+  // The money line, as the mock-up has it: for sale, the price and the most to pay; not for sale, the most to pay from heavy works to light.
+  const low = l.mostToPayLow ?? null, high = l.mostToPayHigh ?? null;
+  const money = price !== null ? (typeof l.mostToPay === "number" ? `${price} · most to pay ${gbp(l.mostToPay)}` : price)
+    : low !== null && high !== null ? (low === high ? `Most to pay ${gbp(high)}` : `Most to pay ${gbp(low)} to ${gbp(high)}`) : "Not valued yet";
   return {
     id: l.id, address: `${l.address}, ${l.postcode}`, kind: kindOf(l.market, l.priceKind), about: [l.type ? cap(l.type) : null, l.floorArea ? `${Math.round(l.floorArea)} m²` : null].filter(Boolean).join(" · "),
-    line: !l.onList ? [price, "No longer on your list"].filter(Boolean).join(" · ") : [price, state ?? (price ? null : next)].filter(Boolean).join(" · ") || "Not valued yet",
+    line: !l.onList ? [price, "No longer on your list"].filter(Boolean).join(" · ") : state ? [price, state].filter(Boolean).join(" · ") : money,
     sell: l.sellRating, profit: l.profitRating,
   };
 }
@@ -76,9 +84,9 @@ const Key = ({ rows }: { rows: [string, number][] }) => <table className="key"><
  * which take the panel while they are read. `turn`: goes up when something elsewhere changed what the list shows.
  * `active`: whether this tab is the one on screen (the list is kept while another is).
  */
-export function Leads({ role, counts, houses, ratingsNote, dryRun, active, turn, house, openHouse, batchId, openBatch, changed, startOnShortList = false }: {
+export function Leads({ role, counts, houses, ratingsNote, dryRun, active, turn, house, openHouse, batchId, openBatch, changed, startOnShortList = false, openTalk }: {
   role: Role; counts: LeadCounts | null; houses: House[]; ratingsNote: string | null; dryRun: boolean; active: boolean; turn: number;
-  house: string | null; openHouse: (id: string | null, byHand: boolean) => void; batchId: string | null; openBatch: (id: string | null) => void; changed: () => void; startOnShortList?: boolean;
+  house: string | null; openHouse: (id: string | null, byHand: boolean) => void; batchId: string | null; openBatch: (id: string | null) => void; changed: () => void; startOnShortList?: boolean; openTalk: (id: string) => void;
 }) {
   const leads = counts ? counts.total + counts.offList : 0;
   const [filter, setFilter] = useState<Filter>({ ...EMPTY, view: startOnShortList ? "short" : "leads" });
@@ -96,10 +104,10 @@ export function Leads({ role, counts, houses, ratingsNote, dryRun, active, turn,
   const forSale = useRef<{ key: string; rows: LeadRow[] } | null>(null);
   // With no leads at all the room has its short list and nothing else.
   const view: View = counts !== null && leads === 0 && houses.length > 0 ? "short" : filter.view;
-  const query = JSON.stringify([base({ ...filter, view }), filter.kind, view, page, turn]);
+  const query = JSON.stringify([asked({ ...filter, view }), filter.kind, view, page, turn]);
 
   const fetchRows = useCallback(async (f: Filter, at: number, stamp: number): Promise<Shown | null> => {
-    const q = base(f);
+    const q = asked(f);
     if (f.kind === "sale" || f.kind === "auc") {
       const key = JSON.stringify([q, stamp]);
       if (forSale.current?.key !== key) {
@@ -131,9 +139,10 @@ export function Leads({ role, counts, houses, ratingsNote, dryRun, active, turn,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, fetchRows]);
 
-  // How many houses in this view are ready for a letter: not for sale, on the list, and a letter is the next step for them.
+  // How many houses in this view are ready for a letter: not for sale, a letter is the next step for them, and none has
+  // been written to them yet (nor passed on, nor without a house number). The runner counts them by the same rule it prepares by.
   const lettersFor = view === "leads" && (filter.kind === "all" || filter.kind === "off");
-  const readyQuery = lettersFor ? new URLSearchParams({ ...base(filter), market: "off", next: "Send a letter", per: "1" }).toString() : "";
+  const readyQuery = lettersFor ? new URLSearchParams({ ...base(filter), ready: "letter", next: "Send a letter", per: "1" }).toString() : "";
   useEffect(() => {
     if (!readyQuery) return;
     let live = true;
@@ -220,7 +229,7 @@ export function Leads({ role, counts, houses, ratingsNote, dryRun, active, turn,
     : view === "short" ? `${plural(shown.total, "house")} with a full costed sheet. ${range}`
     : view === "gone" ? `${plural(shown.total, "house")} no longer on your list. ${range}`
     : clean(filter.q) ? `${count(shown.total)} found. ${range}`
-    : `${plural(shown.total, "house")} here, best first. ${range}`;
+    : `${plural(shown.total, "house")} here, ${filter.sort === "room" ? "most room under the price first" : filter.sort === "value" ? "highest done-up value first" : "best first"}. ${range}`;
   const waiting = earlier.filter((b) => b.count > 0 && b.id !== batch?.id);
   const r = lettersFor ? (ready ?? 0) : 0;
 
@@ -233,8 +242,11 @@ export function Leads({ role, counts, houses, ratingsNote, dryRun, active, turn,
             <select aria-label="Likely to sell" value={filter.sell} onChange={(e) => set({ sell: e.target.value })}><option value="">Likely to sell: any</option><option value="5">5 only</option><option value="4">4 and up</option><option value="3">3 and up</option></select>
             <select aria-label="Profit" value={filter.profit} onChange={(e) => set({ profit: e.target.value })}><option value="">Profit: any</option><option value="4">4 and up</option><option value="3">3 and up</option><option value="2">2 and up</option></select>
           </div>
-          {counts && counts.councils.length > 1 && view !== "short" && (
-            <select aria-label="Council" value={filter.council} onChange={(e) => set({ council: e.target.value })}><option value="">All councils</option>{counts.councils.map((c) => <option key={c.council} value={c.council}>{c.council}</option>)}</select>
+          {view !== "short" && (
+            <div className="pair">
+              {counts && counts.councils.length > 1 && <select aria-label="Council" value={filter.council} onChange={(e) => set({ council: e.target.value })}><option value="">All councils</option>{counts.councils.map((c) => <option key={c.council} value={c.council}>{place(c.council)}</option>)}</select>}
+              <select aria-label="Sort" value={filter.sort} onChange={(e) => set({ sort: e.target.value as Sort })}><option value="rank">Best first</option><option value="room">Most room under the price</option><option value="value">Highest done-up value</option></select>
+            </div>
           )}
           <form style={{ width: "100%" }} onSubmit={(e) => { e.preventDefault(); set({ q: typed }); }}>
             <input type="search" autoComplete="off" placeholder="Find a street or postcode" aria-label="Find a street or postcode" value={typed} onChange={(e) => setTyped(e.target.value.slice(0, 80))} />
@@ -306,7 +318,7 @@ export function Leads({ role, counts, houses, ratingsNote, dryRun, active, turn,
       </div>
 
       {batch ? <BatchPanel batch={batch} role={role} open={(id) => { closeBatch(); openHouse(id, true); }} changed={(b) => { setBatch(b); changed(); }} close={closeBatch} />
-        : isId(house) ? <HouseSheet key={house} id={house} role={role} dryRun={dryRun} changed={changed} />
+        : isId(house) ? <HouseSheet key={house} id={house} role={role} dryRun={dryRun} changed={changed} openTalk={openTalk} />
         : <article className="glass sheet" id="card" aria-live="polite"><p className="small">Choose a house on the left.</p></article>}
     </section>
   );

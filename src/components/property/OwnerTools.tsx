@@ -11,6 +11,13 @@ export function OwnerTools({ here, home, tenants }: { here: string; home: string
   const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState("");
   const [note, setNote] = useState("");
+  const [area, setArea] = useState("");
+  const saveArea = async (value: string | null) => {
+    setBusy(true); setSaid("");
+    const res = await fetch("/api/house/v1/property/area", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ area: value }) }).catch(() => null);
+    setBusy(false);
+    setSaid(res?.ok ? (value ? `The room now says "${value}" beside its name. Reload the page to see it.` : "The room now shows nothing beside its name. Reload the page to see it.") : "Not saved: give a few words, 40 characters at most.");
+  };
   const file = useRef<HTMLInputElement>(null);
   const go = async (tenant: string) => {
     setBusy(true);
@@ -45,6 +52,16 @@ export function OwnerTools({ here, home, tenants }: { here: string; home: string
         </div>
       </div>
       {here === home ? <p className="small">{tenants.length ? "Choose a client's room to open." : "You are not listed for any client's tenant yet (HOUSE_MEMBERS)."}</p> : (
+        <details>
+          <summary>The area shown beside the room&apos;s name</summary>
+          <div className="actions" style={{ marginTop: 14, alignItems: "flex-end" }}>
+            <label style={{ flex: "1 1 220px", maxWidth: 320 }}>The client&apos;s area, in a few words<input placeholder="North West" value={area} onChange={(e) => setArea(e.target.value.slice(0, 40))} /></label>
+            <button type="button" className="btn" disabled={busy || !area.trim()} onClick={() => saveArea(area.trim())}>Save</button>
+            <button type="button" className="linkbtn" disabled={busy} onClick={() => saveArea(null)}>Show nothing</button>
+          </div>
+        </details>
+      )}
+      {here !== home && (
         <details>
           <summary>Load a list of houses into {here}</summary>
           <div className="stack" style={{ marginTop: 14 }}>

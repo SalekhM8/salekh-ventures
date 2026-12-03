@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AgentCard, LetterCard, MessageCard, Viewings } from "./Cards";
-import { api, cap, gbp, kindOf, Pips, Points, rated, why, type Answered, type Detail, type Lead, type Level, type Opened, type Play, type Role, type Sheet } from "./common";
+import { api, cap, dayOf, gbp, HOW_REPLY, kindOf, Pips, place, Points, rated, when, why, type Answered, type Detail, type Lead, type Level, type Opened, type Play, type Role, type Sheet } from "./common";
 
 const TYPE: Record<string, string> = { T: "Terraced", S: "Semi-detached", D: "Detached" };
 const month = (iso: string) => new Date(`${iso.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
@@ -95,7 +95,34 @@ function RatingCard({ label, n, basis }: { label: string; n: number; basis?: str
  * `id`: the house or lead to show. `changed`: something was done that the list, the counts or another tab may show.
  * The panel keeps its id (`card`) so that choosing a row on a narrow screen can scroll to it.
  */
-export function HouseSheet({ id, role, dryRun, changed }: { id: string; role: Role; dryRun: boolean; changed: () => void }) {
+/** The client's own note on a house: free text, kept when Save is pressed. */
+function Notes({ id, saved, onSaved }: { id: string; saved: { text: string; savedAt: string } | null; onSaved: () => Promise<void> }) {
+  const [text, setText] = useState(saved?.text ?? "");
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState("");
+  const [seen, setSeen] = useState(saved?.savedAt ?? null);
+  if (seen !== (saved?.savedAt ?? null)) { setSeen(saved?.savedAt ?? null); setText(saved?.text ?? ""); }
+  const dirty = text.trim() !== (saved?.text ?? "");
+  const save = async () => {
+    setBusy(true); setSaid("");
+    const r = await api("POST", `houses/${id}/note`, { note: text });
+    setBusy(false);
+    if (!r.ok) setSaid(r.status === 422 ? "A note can be up to 4,000 characters." : why(r.body.reason));
+    await onSaved();
+  };
+  return (
+    <div>
+      <h3>Your notes</h3>
+      <textarea aria-label="Your notes" placeholder="Anything you want to remember about this house" style={{ marginTop: 10 }} value={text} onChange={(e) => setText(e.target.value.slice(0, 4000))} />
+      <div className="actions" style={{ marginTop: 10 }}>
+        <button type="button" className="btn" disabled={busy || !dirty} onClick={save}>Save</button>
+        <span className="small">{said || (saved && !dirty ? `Saved at ${when(saved.savedAt)}.` : dirty ? "Not saved yet." : "")}</span>
+      </div>
+    </div>
+  );
+}
+
+export function HouseSheet({ id, role, dryRun, changed, openTalk }: { id: string; role: Role; dryRun: boolean; changed: () => void; openTalk: (id: string) => void }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [missing, setMissing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -139,7 +166,7 @@ export function HouseSheet({ id, role, dryRun, changed }: { id: string; role: Ro
 
   const type = lead ? cap(lead.type) : sheet ? (TYPE[sheet.type] ?? sheet.type) : null;
   const area = lead?.fa ?? sheet?.fa ?? null;
-  const meta = [type, area ? `${Math.round(area)} m²` : null, lead?.council ?? null, lead?.band ? `energy band ${lead.band}` : null].filter(Boolean).join(" · ");
+  const meta = [type, area ? `${Math.round(area)} m²` : null, lead?.council ? place(lead.council) : null, lead?.band ? `energy band ${lead.band}` : null].filter(Boolean).join(" · ");
   const claim = lead ? claimOf(lead)
     : play && h.price !== null ? `${forSale ? `Asking ${gbp(h.price)}.` : `Worth about ${gbp(h.price)} as it stands.`} On your costs the most to pay is ${gbp(play.max_price)}, and done up it should fetch about ${gbp(play.value)}.` : "";
   const sell = lead?.sell_rating ?? sheet?.sell_rating;
@@ -185,6 +212,7 @@ export function HouseSheet({ id, role, dryRun, changed }: { id: string; role: Ro
       )}
       <Points label="Watch for" items={lead ? lead.cautions : sheet?.checks} />
       {lead && sheet && <details><summary>Its full costed sheet</summary><div style={{ marginTop: 18 }}><Costed sheet={sheet} market={h.market} withChecks /></div></details>}
+      <Notes id={id} saved={detail.note ?? null} onSaved={async () => { apply(await fetchDetail()); }} />
       {!onList && <p className="small">This house is no longer on your list. It is kept here with what you decided about it, and nothing is written to anybody about it.</p>}
       {!forSale && !lead && <p className="small">This house is not for sale. The price is a valuation of it today, not an asking price. The only way to reach the owner is a letter.</p>}
 
@@ -221,12 +249,23 @@ export function HouseSheet({ id, role, dryRun, changed }: { id: string; role: Ro
       {said && <p role="alert"><b>{said}</b></p>}
       {h.decision?.decision === "pass" && <p className="small">You passed on this house: {h.decision.reason ?? ""}</p>}
 
+      {(detail.replies ?? []).length > 0 ? (
+        <div className="inset stack">
+          <div className="sheethead" style={{ alignItems: "center" }}><h3>What came back</h3>{detail.needsReply && <span className="pill b">Needs your reply</span>}</div>
+          <table style={{ marginTop: 0 }}><tbody>
+            {(detail.replies ?? []).map((r) => <tr key={r.id}><td>{r.said}<div className="small">{r.from === "agent" ? "The agent" : "The owner"}, {HOW_REPLY[r.how]}, {dayOf(r.at)}</div></td></tr>)}
+          </tbody></table>
+          <div className="actions"><button type="button" className="btn" onClick={() => openTalk(id)}>Open the conversation</button></div>
+        </div>
+      ) : null}
+
       <div ref={hand} className="stack" style={{ gap: 16, scrollMarginTop: 120 }}>
         {messages.map((m) => <MessageCard key={m.id} m={m} role={role} dryRun={dryRun} reload={reload} />)}
         {letters.map((l) => <LetterCard key={l.id} l={l} role={role} dryRun={dryRun} reload={reload} />)}
         {(h.viewings ?? []).length > 0 && <Viewings h={h} reload={reload} />}
       </div>
       {(h.viewings ?? []).length === 0 && h.decision?.decision !== "pass" && <details><summary>Record a viewing</summary><div style={{ marginTop: 14 }}><Viewings h={h} reload={reload} /></div></details>}
+      {(detail.replies ?? []).length === 0 && <p><button type="button" className="linkbtn" onClick={() => openTalk(id)}>Add a reply you received about this house</button></p>}
       {forSale && sheet && <details><summary>The estate agent&apos;s details</summary><div style={{ marginTop: 14 }}><AgentCard h={h} reload={reload} /></div></details>}
     </article>
   );

@@ -16,9 +16,8 @@ export async function openRoom({ tab = "leads", part = "settings", house = null,
   const identity = mayUseLiveHouse((await cookies()).get(SESSION_COOKIE)?.value);
   if (!identity) redirect("/house/sign-in");
   if (identity.role === "pending") redirect("/house/pending");
-  // The small word beside the wordmark: the room's own name, as the session knows it.
-  const tag = identity.tenant.replace(/-/g, " ");
-  if (identity.role === "client") return <PropertyRoom role="client" tag={tag} initialTab={tab} initialPart={part} initialHouse={house} initialBatch={batch} shortList={shortList} />;
+  // The small word beside the wordmark is the client's area, when the owner has set one: the room reads it with its houses. Never the tenant's slug.
+  if (identity.role === "client") return <PropertyRoom role="client" initialTab={tab} initialPart={part} initialHouse={house} initialBatch={batch} shortList={shortList} />;
   // The owner. Their own tenant has no Property room: they choose a client's.
   const home = ownerTenant(process.env);
   const tenants = identitiesFor(identity.email, process.env).map((i) => i.tenant).filter((t) => t !== home);
@@ -27,5 +26,5 @@ export async function openRoom({ tab = "leads", part = "settings", house = null,
     if (tab !== "leads" || part !== "settings") redirect("/house/property");
     return <div className={ROOM}><div className="wrap"><Bar tag="Owner" /><Head title="Property rooms">Each client has a room of their own.</Head><section className="mid">{tools}</section></div></div>;
   }
-  return <PropertyRoom role="owner" tag={tag} initialTab={tab} initialPart={part} initialHouse={house} initialBatch={batch} shortList={shortList} ownerTools={tools} />;
+  return <PropertyRoom role="owner" initialTab={tab} initialPart={part} initialHouse={house} initialBatch={batch} shortList={shortList} ownerTools={tools} />;
 }

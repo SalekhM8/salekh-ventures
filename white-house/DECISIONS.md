@@ -1346,6 +1346,8 @@ Read only (see `runner/API.md`): eight stages, a count and the newest 50 houses 
 
 ### Not done, and said plainly
 
+(Notes, the row's most to pay, the sort, the count of letters and the Inbox were built in the second round: see the next section. What follows is how round one stood.)
+
 - **"Your notes" on a house is not built.** The mock-up has the box; the runner has nowhere to keep a note (and refuses one on a viewing, on purpose: a note is where a person's details would end up). It needs a decision and a route that writes.
 - **A row of the list does not say the most to pay.** The mock-up's rows read "Asking £110,000 · most to pay £112,000" and "Most to pay £117,000 to £145,000". `GET /v1/property/leads` does not carry those figures, so a row gives the asking or guide price, and for a house that is not for sale its next step. The sheet has every figure.
 - **No sort.** The runner gives the list in rank order only, so the mock-up's sort chooser was left out.
@@ -1353,3 +1355,40 @@ Read only (see `runner/API.md`): eight stages, a count and the newest 50 houses 
 - **What the two ratings mean** is the mock-up's own key, kept in the site, unless the room's list carries its own note. If the list maker changes what a rating means, the key must be changed with it.
 - **No Inbox.** The runner does not read the client's mailbox and keeps no reply, so there are no conversations to show.
 - The filters by next step and by decision, and the board of counts by rating, are gone from the Leads screen (the Pipeline tab is where decided houses are). The static designs in `white-house/design/property` are of the old look.
+
+## The Inbox, and what round one left out  (3 Dec 2026, second round)
+
+### IN1. Why. The owner's decision
+
+The owner looked at the rebuilt room and wanted the Inbox back, and with it the three things round one could not build without changing the runner: a note on a house, the most to pay on every row of the list, and a sort. The rule against runner changes was lifted for these.
+
+### IN2. A reply is written down by a person. Build
+
+Migration 0029, `property/inbox.ts`. The runner reads no mailbox and most owners ring, so the client (or the owner of the house, for them) writes down what came back: when, how (phone, email, post, in person, text), from whom (the owner or the agent) and what was said, up to 2,000 characters. `property_replies.source` is `recorded` for all of them; the column also allows `inbound`, so that a reader of the client's mailbox could one day write the same row. **No inbound email was built: no account, no webhook, no read of any mailbox.**
+
+- No field for a name, a telephone number or an email address, and any other field is refused. What was said is free text and may be about the owner of a house: it is the client's own record. Its words are answered by the house and by the inbox only; they are in no event, no summary and not in the pipeline's answer. The end-to-end run checks that.
+- A reply can be corrected or taken away by whoever wrote it down, or by the client. Taken away, its words are blanked and the row is kept.
+- "Needs your reply": a reply not dealt with that nothing has answered since (no email or letter drafted, no viewing recorded, the house not passed on). "Mark as dealt with" is the small action for a reply that needs nothing.
+- Replying is the room's own flow: the Inbox drafts an email to the agent or a letter and opens the house's sheet, where it is read and given its yes. Nothing is sent by a new path.
+
+### IN3. Notes, the list's figures and orders, the area. Build
+
+- `property_notes`: one note a house, up to 4,000 characters, saved on a button, shown with when it was saved.
+- The list's money line: four figures (the most to pay, its least and greatest by level of works, the done-up value) and the room under the price are **generated columns** on `properties`, worked out by the database from the lead itself, so the import code is unchanged and the figures cannot drift from the lead. `sort=room` and `sort=value` order by those columns with the rank as tie-break. **Measured on Mike's list (14,677 leads, a local Postgres 16):** a page in any of the three orders takes 4 to 10 ms in the database (the planner sorts the whole list in memory, page 1 or page 200 alike) and about 10 ms through the site; the count of leads ready for a letter takes about 35 ms. So no index was added for the orders: two were tried and the planner did not use them.
+- "Ready for a letter" is now the rule letters prepared together are chosen by (`ready=letter`), shared as one piece of SQL between the list and the batch. The count on the Leads screen and in its one sentence falls as letters are written.
+- The room's area is a setting the owner sets (`POST /v1/property/area`, and a box in the owner's panel). The top bar shows it, or nothing: never the tenant's slug. Council names are printed without the list's full stop ("St Helens").
+- The pipeline gains `replied`.
+
+### How emails to agents are sent today, and what reading replies would need
+
+- **Sent** from the CLIENT's own mailbox, by the mailbox connector: Gmail's API by default (`WH_CLIENT_MAIL_PROVIDER=gmail`, an OAuth refresh token for the client's own address) or Microsoft Graph (`microsoft`). The From address is the client's (`OWNER_MAIL_ADDRESS` on the client's own service). In dry run no mailbox object is built at all.
+- **A reply lands in the client's own inbox**, as a reply to their own email. The runner never sees it: the client's Gmail consent is `gmail.send` and `gmail.metadata` only, which cannot search or read a message (the read back of a sent email is by its own id).
+- **Reading replies automatically would need**: the client's consent to a wider permission (Gmail `gmail.readonly`, or Graph `Mail.Read`); a job on the client's runner that looks, for each email sent, for a reply in the same thread from the agent's address (the connector already has `findReplies`, which the owner's own outreach room uses with `gmail.readonly`); and a decision on what to keep of each reply. It would then write `property_replies` rows with `source = 'inbound'`. Letters are answered by telephone or post, so those replies stay written down by hand whatever is built.
+
+### For the owner to decide
+
+- **How long replies and notes are kept.** They are free text about dealings with private individuals. Nothing blanks them after a time (the owner's own house blanks call notes after 12 months).
+- **Whether the client should be told to keep to the business of the house** in what they write down (not health, family or money troubles an owner mentions), and whether the room should say so beside the box.
+- **Who may read them.** The owner of the house (the operator) can read every reply and note in a client's room, and can write and change their own.
+- **Every letter is a conversation.** Two hundred letters prepared together are two hundred conversations in the Inbox, most of them with no reply. The Inbox puts those that need a reply first and names the newest 200.
+- **The weekly summary still says "Replies: not known."** It does not count the replies written down. That is a change to the summary's own words and was not asked for.

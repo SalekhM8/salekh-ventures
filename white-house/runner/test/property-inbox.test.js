@@ -82,7 +82,7 @@ test("a reply is corrected or taken away by whoever wrote it down, or by the cli
   const r = await room();
   const lead = r.off[0];
   const mine = (await r.reply(lead, said("phone", "owner", "Fixture: typed by the client."))).body.reply;
-  const theirs = (await r.reply(lead, said("post", "owner", "Fixture: typed by the owner of the house."), { as: "owner" })).body.reply;
+  const theirs = (await r.reply(lead, said("post", "owner", "Fixture: typed by the owner of the house.", "2026-12-02T10:05:00Z"), { as: "owner" })).body.reply;
   const fix = (reply, body, o) => r.s.call("POST", `/v1/property/replies/${reply.id}`, body, o);
   const remove = (reply, o) => r.s.call("POST", `/v1/property/replies/${reply.id}/remove`, {}, o);
 
@@ -91,7 +91,7 @@ test("a reply is corrected or taken away by whoever wrote it down, or by the cli
   assert.deepEqual(asOwner.map((x) => x.mayChange), [false, true]);
   assert.deepEqual([(await fix(mine, { said: "changed" }, { as: "owner" })).body.reason, (await remove(mine, { as: "owner" })).body.reason], ["not_yours", "not_yours"]);
   const corrected = await fix(theirs, { said: "Fixture: put right by the client.", how: "in_person" });
-  assert.deepEqual([corrected.status, corrected.body.reply.said, corrected.body.reply.how, corrected.body.reply.from, corrected.body.reply.at], [200, "Fixture: put right by the client.", "in_person", "owner", NOW]);
+  assert.deepEqual([corrected.status, corrected.body.reply.said, corrected.body.reply.how, corrected.body.reply.from, corrected.body.reply.at], [200, "Fixture: put right by the client.", "in_person", "owner", "2026-12-02T10:05:00.000Z"]);
   for (const bad of [{}, { said: "" }, { how: "fax" }, { name: "A Fixture Name" }, { at: "2026-12-03T10:00:00Z" }]) assert.equal((await fix(mine, bad)).status, 422, JSON.stringify(bad));
   assert.equal((await fix({ id: "00000000-0000-4000-8000-000000000000" }, { said: "x" })).status, 404);
 

@@ -1,9 +1,10 @@
 "use client";
 
-/* The Property room: one page with a top bar and four tabs, in the look of the approved mock-up.
+/* The Property room: one page with a top bar and five tabs, in the look of the approved mock-up.
 
      Today      what is waiting for the client: letters and emails to say yes to, viewings coming up, the week's summary
      Leads      every house rated for them, best first, with the chosen house's sheet beside the list (the default)
+     Inbox      one conversation for each house written about or heard back on, and the replies the client writes down
      Pipeline   the houses they have done something about, by where each stands
      Settings   what may go without asking, their limits, and their own wording for emails and letters
 
@@ -11,7 +12,8 @@
    the server. Nothing here can send anything by itself: a yes is recorded by the runner, and in dry run that is all. */
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { api, Bar, count, Head, isId, Seg, type Answered, type LeadCounts, type Listing, type Role, type Tab } from "./common";
+import { api, Bar, count, Head, isId, place, Seg, type Answered, type InboxList, type LeadCounts, type Listing, type Role, type Tab } from "./common";
+import { Inbox } from "./Inbox";
 import { Leads } from "./Leads";
 import { Pipeline } from "./Pipeline";
 import { SettingsPanels } from "./Settings";
@@ -19,21 +21,20 @@ import { ROOM } from "./tabs";
 import { Wording } from "./Templates";
 import { Today } from "./Today";
 
-const TABS = [["today", "Today"], ["leads", "Leads"], ["pipeline", "Pipeline"], ["settings", "Settings"]] as const;
 const PARTS = [["settings", "Your settings"], ["wording", "Your wording"]] as const;
 type Part = (typeof PARTS)[number][0];
 const listOf = (names: string[]) => (names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
 /** The address says where the room is, so that a house, a batch of letters or a tab can be linked to. */
-function address(t: Tab, h: string | null, b: string | null) {
+function address(t: Tab, h: string | null, b: string | null, talk: string | null = null) {
   const q = new URLSearchParams();
-  if (t !== "leads") q.set("tab", t); else if (b) q.set("batch", b); else if (h) q.set("house", h);
+  if (t === "inbox") { q.set("tab", t); if (talk) q.set("house", talk); } else if (t !== "leads") q.set("tab", t); else if (b) q.set("batch", b); else if (h) q.set("house", h);
   const search = q.toString();
   window.history.replaceState(null, "", `/house/property${search ? `?${search}` : ""}`);
 }
 
 /**
- * `tag`: the small word beside the wordmark (the client's own name for their room), or nothing.
+ * `tag`: a small word beside the wordmark for a page that is not a client's room. In a room it is the client's area, when the owner has set one, and otherwise nothing.
  * `initialHouse`: a house or a lead to open straight away (from ?house= in the address), so one can be linked to.
  * `initialBatch`: letters prepared together, to be read (from ?batch=). `shortList`: open the list on the short list.
  * `ownerTools`: the owner's own panel, when it is the owner looking at a client's room.
@@ -41,9 +42,14 @@ function address(t: Tab, h: string | null, b: string | null) {
 export function PropertyRoom({ role, tag = null, initialTab = "leads", initialPart = "settings", initialHouse = null, initialBatch = null, shortList = false, ownerTools = null }: {
   role: Role; tag?: string | null; initialTab?: Tab; initialPart?: Part; initialHouse?: string | null; initialBatch?: string | null; shortList?: boolean; ownerTools?: ReactNode;
 }) {
-  const [tab, setTab] = useState<Tab>(isId(initialHouse) || isId(initialBatch) ? "leads" : initialTab);
+  const [tab, setTab] = useState<Tab>(initialTab === "inbox" ? "inbox" : isId(initialHouse) || isId(initialBatch) ? "leads" : initialTab);
   const [part, setPart] = useState<Part>(initialPart);
-  const [house, setHouse] = useState<string | null>(isId(initialHouse) ? initialHouse : null);
+  const [house, setHouse] = useState<string | null>(initialTab !== "inbox" && isId(initialHouse) ? initialHouse : null);
+  // The house whose conversation is open in the Inbox, and how many conversations need a reply (for the tab's own label).
+  const [talk, setTalk] = useState<string | null>(initialTab === "inbox" && isId(initialHouse) ? initialHouse : null);
+  const [asking, setAsking] = useState(0);
+  // How many houses a letter could be prepared for now. null: not counted yet (the list's own figure stands in).
+  const [letters, setLetters] = useState<number | null>(null);
   const [batchId, setBatchId] = useState<string | null>(isId(initialBatch) ? initialBatch : null);
   const [listing, setListing] = useState<Listing | null>(null);
   const [counts, setCounts] = useState<LeadCounts | null>(null);
@@ -60,10 +66,16 @@ export function PropertyRoom({ role, tag = null, initialTab = "leads", initialPa
   useEffect(() => {
     let live = true;
     void Promise.all([fetchList(), fetchCounts()]).then(([list, leads]) => { if (live) apply(list, leads); });
+    void api<InboxList>("GET", "inbox").then((r) => { if (live && r.ok) setAsking(r.body.needsReply); });
+    void api<{ total: number }>("GET", "leads?ready=letter&next=Send%20a%20letter&per=1").then((r) => { if (live && r.ok) setLetters(r.body.total); });
     return () => { live = false; };
   }, [apply, fetchList, fetchCounts, turn]);
 
-  const go = (t: Tab) => { setTab(t); address(t, house, batchId); window.scrollTo({ top: 0 }); };
+  const go = (t: Tab) => { setTab(t); address(t, house, batchId, talk); window.scrollTo({ top: 0 }); };
+  const openTalk = useCallback((id: string | null, byHand: boolean) => {
+    setTalk(id);
+    if (byHand) { setTab("inbox"); address("inbox", null, null, id); }
+  }, []);
   const openHouse = useCallback((id: string | null, byHand: boolean) => {
     setHouse(id);
     if (byHand) { setBatchId(null); setTab("leads"); address("leads", id, null); }
@@ -74,8 +86,9 @@ export function PropertyRoom({ role, tag = null, initialTab = "leads", initialPa
   const dryRun = listing?.mode !== "live";
   const houses = listing?.houses ?? [];
   const leads = counts ? counts.total + counts.offList : 0;
-  const ready = counts?.next.find((x) => x.next === "Send a letter")?.n ?? 0;
-  const places = counts ? counts.councils.map((c) => c.council) : [];
+  const ready = letters ?? counts?.next.find((x) => x.next === "Send a letter")?.n ?? 0;
+  const places = counts ? counts.councils.map((c) => place(c.council)) : [];
+  const tabs = [["today", "Today"], ["leads", "Leads"], ["inbox", asking > 0 ? `Inbox ${count(asking)}` : "Inbox"], ["pipeline", "Pipeline"], ["settings", "Settings"]] as const;
   const lede = problem ? problem
     : !listing || !counts ? "Loading your houses…"
     : leads > 0 ? `${count(counts.total)} ${counts.total === 1 ? "house" : "houses"} rated for you${places.length > 0 && places.length <= 4 ? ` in ${listOf(places)}` : ""}. ${count(counts.markets.on)} ${counts.markets.on === 1 ? "is" : "are"} for sale now, and ${count(ready)} ${ready === 1 ? "is" : "are"} ready for a letter.`
@@ -85,14 +98,15 @@ export function PropertyRoom({ role, tag = null, initialTab = "leads", initialPa
   return (
     <div className={ROOM}>
       <div className="wrap">
-        <Bar tag={tag}><Seg tabs items={TABS} value={tab} onChange={go} label="Views" /></Bar>
+        <Bar tag={listing?.area ?? tag}><Seg tabs items={tabs} value={tab} onChange={go} label="Views" /></Bar>
         {ownerTools}
         {tab === "leads" && <Head title="Leads">{lede}</Head>}
         {listing && !problem && (
           <Leads role={role} counts={counts} houses={houses} ratingsNote={listing.ratingsNote ?? null} dryRun={dryRun} active={tab === "leads"} turn={turn}
-            house={house} openHouse={openHouse} batchId={batchId} openBatch={openBatch} changed={changed} startOnShortList={shortList} />
+            house={house} openHouse={openHouse} batchId={batchId} openBatch={openBatch} changed={changed} startOnShortList={shortList} openTalk={(id) => openTalk(id, true)} />
         )}
-        {tab === "today" && <Today comingUp={listing?.comingUp ?? { total: 0, viewings: [] }} dryRun={listing ? dryRun : false} openHouse={(id) => openHouse(id, true)} openBatch={openBatch} goTo={go} />}
+        {tab === "today" && <Today comingUp={listing?.comingUp ?? { total: 0, viewings: [] }} dryRun={listing ? dryRun : false} openHouse={(id) => openHouse(id, true)} openBatch={openBatch} openTalk={(id) => openTalk(id, true)} goTo={go} />}
+        {tab === "inbox" && <Inbox role={role} talk={talk} openTalk={openTalk} openHouse={(id) => openHouse(id, true)} changed={changed} />}
         {tab === "pipeline" && <Pipeline openHouse={(id) => openHouse(id, true)} />}
         {tab === "settings" && (
           <>

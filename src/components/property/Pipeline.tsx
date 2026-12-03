@@ -9,7 +9,7 @@ import { api, cap, count, dayOf, Head, kindOf, plural, type Pipeline as View, ty
 
 const NAME: Record<Stage, string> = {
   waiting: "Waiting for your yes", interested: "Interested", draft: "Drafted, not ready to go", letter_approved: "Letter approved or posted",
-  email_approved: "Enquiry or viewing request approved or sent", viewing_booked: "Viewing booked", viewed: "Viewed", passed: "Passed",
+  email_approved: "Enquiry or viewing request approved or sent", replied: "Replied", viewing_booked: "Viewing booked", viewed: "Viewed", passed: "Passed",
 };
 const ITEM: Record<string, string> = { enquire: "Enquiry", viewing: "Viewing request", offer: "Offer" };
 const what = (i: PipelineHouse["items"][number]) => (i.type === "letter" ? "Letter" : (ITEM[i.kind ?? ""] ?? "Email"));
@@ -22,6 +22,7 @@ function pill(stage: Stage, h: PipelineHouse): [string, string] {
   if (stage === "draft") { const i = has("failed") ?? has("draft"); return i?.status === "failed" ? ["b", `${what(i)}, failed to go`] : ["q", i ? `${what(i)}, draft` : "Draft"]; }
   if (stage === "letter_approved") return has("sent") ? ["g", "Posted"] : has("sending") ? ["w", "Being posted"] : ["q", "Approved, not posted"];
   if (stage === "email_approved") { const i = [...h.items].reverse().find((x) => x.type === "email" && ["sent", "sending", "approved", "approved_not_sent"].includes(x.status)); return i?.status === "sent" ? ["g", `${what(i)} sent`] : ["q", `${i ? what(i) : "Email"}, approved`]; }
+  if (stage === "replied") return h.needsReply ? ["b", "Needs your reply"] : ["q", "Replied"];
   if (stage === "viewing_booked") { const v = h.viewings.find((x) => x.status === "booked"); return ["w", v ? short(v.at) : "Booked"]; }
   if (stage === "viewed") { const v = [...h.viewings].reverse().find((x) => x.status === "done"); return ["g", v ? `Viewed ${dayOf(v.at)}` : "Viewed"]; }
   const [tone, label] = kindOf(h.market, h.priceKind);
@@ -50,13 +51,13 @@ export function Pipeline({ openHouse }: { openHouse: (id: string) => void }) {
         <div className="stats">
           {stat(n("waiting"), "waiting for your yes")}
           {stat(n("letter_approved") + n("email_approved"), "approved or sent")}
+          {stat(n("replied"), "replied")}
           {stat(n("viewing_booked"), n("viewing_booked") === 1 ? "viewing booked" : "viewings booked")}
-          {stat(n("viewed"), "viewed")}
         </div>
         <div style={{ display: "grid", gap: 12 }}>
           {view && total === 0 && <article className="glass need"><p className="small">Mark a house as interested, write about one or record a viewing, and it appears here.</p></article>}
           {stages.map((s) => (
-            <details key={s.stage} className="glass stage" open={s.stage === "waiting" || stages.length <= 3 || undefined}>
+            <details key={s.stage} className="glass stage" open={s.stage === "waiting" || s.count <= 5 || stages.length <= 3 || undefined}>
               <summary><h2>{NAME[s.stage]}</h2><span className="count">{count(s.count)}</span></summary>
               {s.houses.map((h) => {
                 const [tone, label] = pill(s.stage, h);

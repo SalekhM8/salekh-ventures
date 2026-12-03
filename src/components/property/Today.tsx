@@ -6,7 +6,7 @@
    weeks beside it. Built only from what the runner already gives. */
 
 import { useEffect, useState } from "react";
-import { api, cap, count, dayOf, Head, HOW, kindOf, plural, viewingTime, type BatchLine, type ComingUp, type Pipeline, type PipelineHouse, type Tab } from "./common";
+import { api, cap, count, dayOf, Head, HOW, kindOf, plural, viewingTime, type BatchLine, type ComingUp, type InboxList, type Pipeline, type PipelineHouse, type Tab } from "./common";
 import { Week } from "./Summary";
 
 interface SettingsView { mode: string; stopped: boolean; scheduled: number }
@@ -21,7 +21,8 @@ function waitingFor(h: PipelineHouse): string {
   return item.status === "scheduled" ? `${what}, goes without asking` : what;
 }
 
-export function Today({ comingUp, dryRun, openHouse, openBatch, goTo }: { comingUp: ComingUp; dryRun: boolean; openHouse: (id: string) => void; openBatch: (id: string) => void; goTo: (tab: Tab) => void }) {
+export function Today({ comingUp, dryRun, openHouse, openBatch, openTalk, goTo }: { comingUp: ComingUp; dryRun: boolean; openHouse: (id: string) => void; openBatch: (id: string) => void; openTalk: (id: string) => void; goTo: (tab: Tab) => void }) {
+  const [inbox, setInbox] = useState<InboxList | null>(null);
   const [pipeline, setPipeline] = useState<Pipeline | null>(null);
   const [batches, setBatches] = useState<BatchLine[]>([]);
   const [settings, setSettings] = useState<SettingsView | null>(null);
@@ -30,6 +31,7 @@ export function Today({ comingUp, dryRun, openHouse, openBatch, goTo }: { coming
     void api<Pipeline>("GET", "pipeline").then((r) => { if (live && r.ok) setPipeline(r.body); });
     void api<{ batches: BatchLine[] }>("GET", "letter-batches").then((r) => { if (live && r.ok) setBatches(r.body.batches); });
     void api<SettingsView>("GET", "settings").then((r) => { if (live && r.ok) setSettings(r.body); });
+    void api<InboxList>("GET", "inbox").then((r) => { if (live && r.ok) setInbox(r.body); });
     return () => { live = false; };
   }, []);
   const of = (stage: string) => pipeline?.stages.find((s) => s.stage === stage);
@@ -38,19 +40,21 @@ export function Today({ comingUp, dryRun, openHouse, openBatch, goTo }: { coming
   // A letter that waits with others for one yes is shown with them, not again by itself.
   const singles = (of("waiting")?.houses ?? []).filter((h) => h.items.some((i) => (i.status === "waiting_for_you" || i.status === "scheduled") && !(i.batchId && inBatch.has(i.batchId))));
   const waiting = of("waiting")?.count ?? 0;
-  const things = together.length + singles.length;
+  const asking = (inbox?.conversations ?? []).filter((c) => c.needsReply);
+  const replies = inbox?.needsReply ?? 0;
+  const things = together.length + singles.length + asking.length;
   const stat = (n: number, label: string) => <div className="glass stat"><b>{count(n)}</b><span>{label}</span></div>;
   return (
     <>
       <Head title="Today">
-        {!pipeline ? "Loading what is waiting for you…" : `${waiting === 0 ? "Nothing is waiting for your yes." : `${cap(plural(waiting, "house"))} ${waiting === 1 ? "has" : "have"} something waiting for your yes.`} ${comingUp.total === 0 ? "No viewing is booked." : `${cap(plural(comingUp.total, "viewing"))} ${comingUp.total === 1 ? "is" : "are"} coming up.`}`}
+        {!pipeline ? "Loading what is waiting for you…" : `${waiting === 0 ? "Nothing is waiting for your yes." : `${cap(plural(waiting, "house"))} ${waiting === 1 ? "has" : "have"} something waiting for your yes.`} ${replies === 0 ? "" : `${cap(plural(replies, "conversation"))} ${replies === 1 ? "needs" : "need"} your reply. `}${comingUp.total === 0 ? "No viewing is booked." : `${cap(plural(comingUp.total, "viewing"))} ${comingUp.total === 1 ? "is" : "are"} coming up.`}`}
       </Head>
       <section style={{ display: "grid", gap: 18 }}>
         <div className="stats">
           {stat(waiting, "waiting for your yes")}
           {stat(comingUp.total, comingUp.total === 1 ? "viewing coming up" : "viewings coming up")}
+          {stat(replies, replies === 1 ? "needs your reply" : "need your reply")}
           {stat(of("viewed")?.count ?? 0, "viewed")}
-          {stat(of("interested")?.count ?? 0, "marked as interested")}
         </div>
 
         {settings?.stopped && (
@@ -73,7 +77,13 @@ export function Today({ comingUp, dryRun, openHouse, openBatch, goTo }: { coming
         )}
 
         <div style={{ display: "grid", gap: 12 }}>
-          <h3 style={{ padding: "0 6px" }}>Waiting for your yes</h3>
+          <h3 style={{ padding: "0 6px" }}>Waiting for you</h3>
+          {asking.slice(0, SHOWN).map((c) => (
+            <article key={c.id} className="glass need">
+              <div className="sheethead"><h2>{c.address}, {c.postcode}</h2><span className="pill b">Needs your reply</span></div>
+              <div className="actions"><button type="button" className="btn primary" onClick={() => openTalk(c.id)}>Read and reply</button><span className="small">{c.last.from === "agent" ? "The agent" : "The owner"} came back on {dayOf(c.at)}</span></div>
+            </article>
+          ))}
           {together.map((b) => (
             <article key={b.id} className="glass need">
               <div className="sheethead"><h2>{cap(plural(b.count, "letter"))} to The Owner</h2><span className="pill w">Prepared together</span></div>

@@ -479,7 +479,7 @@ Where each house the client has done something about now stands. **Read only**: 
 {
   "stages": [ { "stage": "waiting", "count": 7, "houses": [ {
       "id": "uuid", "address": "12 Example Road", "postcode": "AB1 2CD", "market": "on | off", "priceKind": "asking | auction guide | null",
-      "decision": "interested | pass | null",
+      "decision": "interested | pass | null", "needsReply": false,
       "items": [ { "type": "email | letter", "kind": "enquire | viewing | offer | null", "status": "as for emails", "batchId": "uuid of the letters it was prepared together with, or null" } ],
       "viewings": [ { "at": "ISO", "status": "booked | done" } ],
       "at": "ISO: when the last thing was done about it"
@@ -488,7 +488,7 @@ Where each house the client has done something about now stands. **Read only**: 
 }
 ```
 
-A house is here when it has a decision, an email or a letter that was not set aside (`not_sent`), or a viewing that was not cancelled; a lead and a house on the short list alike. It stands in exactly one stage, the first of these that fits, and the answer always has all eight, in this order:
+A house is here when it has a decision, an email or a letter that was not set aside (`not_sent`), a viewing that was not cancelled, or a reply the client wrote down; a lead and a house on the short list alike. It stands in exactly one stage, the first of these that fits, and the answer always has all nine, in this order:
 
 | `stage` | The house |
 |---|---|
@@ -497,15 +497,79 @@ A house is here when it has a decision, an email or a letter that was not set as
 | `draft` | has an email or a letter that is drafted and cannot wait for a yes yet, or that failed to go |
 | `letter_approved` | has a letter with the client's yes: posted, or approved and not gone (dry run among them) |
 | `email_approved` | has an email to the agent with the client's yes: sent, or approved and not gone |
+| `replied` | has a reply the client wrote down: the owner or the agent came back about it |
 | `viewing_booked` | has a viewing booked |
 | `viewed` | has a viewing marked as done |
 | `passed` | the client's latest decision is a pass |
 
-The order they are tried in: `passed`, `waiting`, `viewed`, `viewing_booked`, `email_approved`, `letter_approved`, `draft`, `interested`. `count` is of every house at that stage; `houses` names the 50 (`shown`) on which something was done most recently, newest first. `items` and `viewings` are everything of that house that was not set aside or cancelled, oldest first. **Nothing about a person is in it**: no agent's address, no owner's name, no reason for a pass, and none of the words of an email or a letter.
+The order they are tried in: `passed`, `waiting`, `viewed`, `viewing_booked`, `replied`, `email_approved`, `letter_approved`, `draft`, `interested`. `count` is of every house at that stage; `houses` names the 50 (`shown`) on which something was done most recently, newest first. `items` and `viewings` are everything of that house that was not set aside or cancelled, oldest first. **Nothing about a person is in it**: no agent's address, no owner's name, no reason for a pass, and none of the words of an email or a letter.
 
 ### npm run import-leads
 
 `WH_API_TOKEN=... npm run import-leads -- --file leads.json --version <label> --url http://127.0.0.1:<port> --member <the owner's member id on that runner> [--no-complete] [--allow-remote]`. It sends the file 2,000 leads at a time, marks the version complete, reads the counts back and compares them with the file (exit 1 if they differ). The token is read from the environment and never printed; nothing of any lead is printed. **It refuses any address that is not this machine unless `--allow-remote` is given, and then only over https.**
+
+## The Inbox, notes, the list's money line and sorts, the room's area  (added 3 Dec 2026, migration 0029)
+
+Nothing here sends anything, and nothing here reads a mailbox. Every route is held to the tenant like every other.
+
+### Replies the client writes down
+
+The runner does not read the client's mailbox, and most owners ring. So a reply is **written down by a person**: the client, or the owner of the house for them. Each reply is:
+
+```json
+{ "id": "uuid", "propertyId": "uuid", "at": "ISO, to the minute: when it came", "how": "phone | email | post | in_person | text", "from": "owner | agent",
+  "said": "what was said, up to 2,000 characters", "source": "recorded", "recordedAt": "ISO", "dealtAt": "ISO or null", "mayChange": true }
+```
+
+`source` is `recorded` for every reply today. The column also allows `inbound`, for a reply read from the client's mailbox one day: **nothing writes that, and no mailbox is read**. `mayChange` says whether whoever is asking may correct the reply or take it away: the member who wrote it down, or the client.
+
+**Personal data, on purpose, and kept narrow.** What was said may be about the owner of a house: it is the client's own record. There is no field for a name, a telephone number or an email address, and a request that carries any other field is refused (422). The words are answered by `GET /v1/property/houses/:id` and (the first 160 characters of the newest) by `GET /v1/property/inbox`, and by nothing else: never an event, never the weekly summary, never the pipeline. Events carry a fixed line and no payload.
+
+- `POST /v1/property/houses/:id/replies` body `{ "at", "how", "from", "said" }`, all four and nothing else. `at` says its own time zone, is not ahead of the runner's clock (ten minutes are allowed) and not more than 12 months back. The client or the owner (403 `not_permitted` for a viewer). Answers `{ "reply" }`. 404 for an unknown house. A house that was passed on, or has left the list, can still have a reply written down.
+- `POST /v1/property/replies/:id` body any of `{ "at", "how", "from", "said" }`: put it right. Answers `{ "reply" }`. 409 `not_yours` (the owner asking about a reply the client wrote down), `already_removed`.
+- `POST /v1/property/replies/:id/remove` body `{}`: take away a reply typed by mistake. Its words are blanked and the row is kept (who took it away, and when). It is no longer shown anywhere. Answers `{ "ok": true }`.
+- `POST /v1/property/houses/:id/dealt-with` body `{}`: the replies about this house no longer ask for an answer. Answers `{ "ok": true, "replies": 2 }`; 409 `nothing_to_deal_with`.
+
+**"Needs your reply."** A house needs a reply when it has a reply that has not been dealt with and that nothing has answered since: no email or letter drafted, no viewing recorded, and the house not passed on. "Since" is after the reply was written down, or more than a minute after it came (a reply is dated to the minute).
+
+`GET /v1/property/houses/:id` gains `"replies": [ ... ]` (those not taken away, in the order they came), `"needsReply": true | false` and `"note"` (below).
+
+### GET /v1/property/inbox
+
+One conversation for each house the client has written about (an email or a letter that was not set aside) or heard back on (a reply). Read by the client, the owner and a viewer; it writes nothing and takes no query.
+
+```json
+{ "conversations": [ { "id": "the house's uuid", "address": "12 Example Road", "postcode": "AB1 2CD", "market": "on | off", "priceKind": "asking | auction guide | null",
+    "needsReply": true, "at": "ISO: when the newest thing in it happened", "emails": 1, "letters": 0, "replies": 2,
+    "last": { "type": "email | letter | reply", "kind": "enquire | viewing | offer | null", "status": "as for emails, or null", "how": "phone ... or null", "from": "owner | agent | null",
+              "text": "a reply's first 160 characters, or an email's subject, or null for a letter" } } ],
+  "total": 23, "needsReply": 1, "shown": 200 }
+```
+
+Those that need a reply come first, then the newest. `total` and `needsReply` count every conversation; `conversations` names the first 200 (`shown`). A thread itself is read from the house (`GET /v1/property/houses/:id`): its emails, letters, viewings and replies.
+
+### The client's note on a house
+
+- `POST /v1/property/houses/:id/note` body `{ "note": "text" }`, up to 4,000 characters, and nothing else. One note a house: saving again replaces it, and saving nothing clears it. The client or the owner. Answers `{ "note": { "text", "savedAt" } | null }`.
+- `GET /v1/property/houses/:id` answers it as `"note": { "text", "savedAt" } | null`. It is in no other answer, no event and no summary.
+
+### The leads list: the money line, the orders, and "ready for a letter"
+
+`GET /v1/property/leads` gains, on every lead, four figures in whole pounds from the lead as it was imported (null where it gives none): `mostToPay` (at the works its photos show), `mostToPayLow` and `mostToPayHigh` (the least and the greatest of the most-to-pay figures by level of works: heavy works and light works), and `doneUpValue`. The database keeps them beside the lead itself (generated columns), so they cannot differ from it.
+
+Two more query names:
+
+- `sort`: `rank` (the default: best first), `room` (most room under the price: houses for sale by the most to pay less the asking price, largest first, where the most to pay is the figure at the works shown, else at a full refurbishment, else at the only level given; every other lead after them, best first) or `value` (highest done-up value first; those with none after them, best first). The rank settles every tie, so a page is always the same page. Anything else is 422.
+- `ready=letter`: only the leads a letter could be prepared for now: not for sale, the house number known, not passed on, no letter already (drafted, waiting, approved or posted), and the house's own address not on the do-not-contact list. **It is the rule letters prepared together are chosen by**, so with the same filter the `total` is how many a batch would cover, and it falls as letters are written.
+
+### The room's area
+
+- `POST /v1/property/area` body `{ "area": "North West" }` (a few words, at most 40 characters) or `{ "area": null }`. The owner's alone (403 otherwise). Kept as a version of a setting.
+- `GET /v1/property/houses` answers it as `"area": "text or null"`: the small word beside the wordmark. Unset, nothing is shown; the tenant's slug is never shown.
+
+### The pipeline
+
+`GET /v1/property/pipeline` has nine stages: `replied` (the owner or the agent came back about the house, and it has no viewing and nothing waiting) stands between `email_approved` and `viewing_booked` in the answer, and is tried after `viewing_booked` and before `email_approved`. A reply the client wrote down also puts a house in the pipeline. Each house gains `"needsReply": true | false`.
 
 ## The weekly summary
 

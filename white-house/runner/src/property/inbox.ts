@@ -62,6 +62,9 @@ const viewReply = (row: Row, actor: Member | null): ReplyView => ({
   recordedAt: (row.created_at as Date).toISOString(), dealtAt: row.dealt_at ? (row.dealt_at as Date).toISOString() : null, mayChange: mayChange(row, actor),
 });
 
+/** Where a reply stands in time, as SQL over `property_replies`: when it came, or (written down within the minute it came) when it was written down. */
+const REPLY_AT = "case when created_at >= received_at and created_at < received_at + interval '1 minute' then created_at else received_at end";
+
 /** Something done about the house since reply `r` came: made after it was written down, or more than a minute after it was received. */
 const since = (alias: string) => `(${alias}.created_at > r.created_at or ${alias}.created_at >= r.received_at + interval '1 minute')`;
 /** Whether a house has a reply that still asks for an answer, as SQL over `p`. */
@@ -107,7 +110,7 @@ export async function readInbox(tx: Tx, businessId: string, shown = INBOX_SHOWN)
     `with parts as (
        select property_id, max(created_at) as at from property_messages where business_id = $1 and status <> 'not_sent' group by property_id
        union all select property_id, max(created_at) from property_letters where business_id = $1 and status <> 'not_sent' group by property_id
-       union all select property_id, max(received_at) from property_replies where business_id = $1 and removed_at is null group by property_id),
+       union all select property_id, max(${REPLY_AT}) from property_replies where business_id = $1 and removed_at is null group by property_id),
      talk as (select property_id, max(at) as at from parts group by property_id),
      seen as (
        select p.property_id, p.address, p.postcode, p.market, p.address_key, talk.at, ${NEEDS_REPLY_SQL} as needs,
@@ -125,7 +128,7 @@ export async function readInbox(tx: Tx, businessId: string, shown = INBOX_SHOWN)
     for (const l of (await tx.query("select property_id, status, created_at from property_letters where property_id = any ($1::uuid[]) and status <> 'not_sent'", [ids])).rows) {
       add(l.property_id, { type: "letter", kind: null, status: API_STATUS[l.status as Status] ?? l.status, how: null, from: null, text: null, at: l.created_at });
     }
-    for (const r of (await tx.query("select property_id, how, from_whom, left(said, 160) as said, received_at from property_replies where property_id = any ($1::uuid[]) and removed_at is null", [ids])).rows) {
+    for (const r of (await tx.query(`select property_id, how, from_whom, left(said, 160) as said, ${REPLY_AT} as received_at from property_replies where property_id = any ($1::uuid[]) and removed_at is null`, [ids])).rows) {
       add(r.property_id, { type: "reply", kind: null, status: null, how: r.how, from: r.from_whom, text: r.said, at: r.received_at });
     }
   }
