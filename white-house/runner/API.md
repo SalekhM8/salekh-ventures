@@ -480,7 +480,7 @@ Where each house the client has done something about now stands. **Read only**: 
   "stages": [ { "stage": "waiting", "count": 7, "houses": [ {
       "id": "uuid", "address": "12 Example Road", "postcode": "AB1 2CD", "market": "on | off", "priceKind": "asking | auction guide | null",
       "decision": "interested | pass | null",
-      "items": [ { "type": "email | letter", "kind": "enquire | viewing | offer | null", "status": "as for emails" } ],
+      "items": [ { "type": "email | letter", "kind": "enquire | viewing | offer | null", "status": "as for emails", "batchId": "uuid of the letters it was prepared together with, or null" } ],
       "viewings": [ { "at": "ISO", "status": "booked | done" } ],
       "at": "ISO: when the last thing was done about it"
   } ] } ],

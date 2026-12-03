@@ -15,6 +15,16 @@
 // runner's counts are held against the file (and against E2E_LEADS_SUMMARY, the list maker's own summary, if given).
 // A real file's addresses are in the screenshots: keep those out of the repository.
 //
+// Hold: E2E_HOLD=<file> runs everything, then keeps the runners and the site up and writes the site's address and a
+// sign-in link for the made-up client to that file. Stop the process to end it.
+//
+// Show: E2E_SHOW=<file> with E2E_LEADS_FILE=<a real leads file> is for showing the room to a person. It sets up the
+// databases, the runners and the site, signs the made-up client up and in, loads ONLY that leads file (no fixture
+// houses, no decisions, no emails, letters or viewings: nothing made up is put in the room), and then holds as above.
+// E2E_CLIENT_SLUG and E2E_CLIENT_NAME name the room on screen (the word beside the wordmark, and the name under a
+// letter); without them they are "e2e-client" and "E2E Client". E2E_LEADS_VERSION names the list ("e2e-leads-v1").
+// While it holds, `kill -USR2 <pid>` (the pid is in the file) starts the site again, to pick up a new `next build`.
+//
 // The one thing it cannot do is receive an email. Where the site would email a sign-in link, the link is made here
 // with the same code and the same (made-up) secret, and then opened on the real site.
 // EVERY NAME, ADDRESS, TOKEN AND SECRET HERE IS MADE UP FOR THE RUN.
@@ -36,6 +46,12 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..");
 const RUNNER = path.join(ROOT, "white-house/runner");
 const SHOTS = process.argv[2] ? path.resolve(process.argv[2]) : null;
+const SHOW = process.env.E2E_SHOW ? path.resolve(process.env.E2E_SHOW) : null;
+if (SHOW && !process.env.E2E_LEADS_FILE) throw new Error("E2E_SHOW needs E2E_LEADS_FILE: the real leads file to show. Nothing made up is loaded in its place.");
+const CLIENT_SLUG = process.env.E2E_CLIENT_SLUG ?? "e2e-client";
+const CLIENT_NAME = process.env.E2E_CLIENT_NAME ?? "E2E Client";
+if (!/^[a-z][a-z0-9-]{1,30}$/.test(CLIENT_SLUG) || CLIENT_SLUG === "e2e-owner") throw new Error("E2E_CLIENT_SLUG must be lower case letters, digits and hyphens.");
+const LEADS_VERSION = process.env.E2E_LEADS_VERSION ?? "e2e-leads-v1";
 const require = createRequire(import.meta.url);
 const lib = (name) => require(path.join(ROOT, ".house-test", `${name}.js`));
 const { makeSession, checkLinkToken } = lib("houseAuth");
@@ -48,7 +64,7 @@ const asAdmin = async (database, fn) => { const c = new pg.Client({ connectionSt
 const freePort = () => new Promise((resolve) => { const s = netServer(); s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 
 const OWNER = { database: "wh_e2e_owner", prefix: "wh_e2eowner", slug: "e2e-owner", tenantId: randomUUID(), token: `e2e-owner-token-${"a".repeat(24)}`, passwords: { agent: "e2e-owner-agent-pw-01", gateway: "e2e-owner-gateway-pw-02", ui: "e2e-owner-ui-pw-0003" } };
-const CLIENT = { database: "wh_e2e_client", prefix: "wh_e2eclient", slug: "e2e-client", tenantId: randomUUID(), token: `e2e-client-token-${"b".repeat(24)}`, passwords: { agent: "e2e-client-agent-pw-04", gateway: "e2e-client-gateway-pw-05", ui: "e2e-client-ui-pw-006" } };
+const CLIENT = { database: "wh_e2e_client", prefix: "wh_e2eclient", slug: CLIENT_SLUG, tenantId: randomUUID(), token: `e2e-client-token-${"b".repeat(24)}`, passwords: { agent: "e2e-client-agent-pw-04", gateway: "e2e-client-gateway-pw-05", ui: "e2e-client-ui-pw-006" } };
 const OPERATOR = "operator@e2e-operator.example.test";
 const NEWCOMER = "newcomer@e2e-client.example.test";
 const SECRET = `e2e-session-secret-${"c".repeat(24)}`;
@@ -89,7 +105,7 @@ async function main() {
   for (const side of [OWNER, CLIENT]) await asAdmin("postgres", (c) => c.query(`create database ${side.database}`));
   const base = { ownerName: "E2E Operator", ownerEmail: OPERATOR };
   await bootstrap({ adminUrl: adminUrl(OWNER.database), passwords: OWNER.passwords, rolePrefix: OWNER.prefix, tenantId: OWNER.tenantId, tenantSlug: OWNER.slug, tenantName: "E2E Owner", lockDatabase: true, ...base });
-  const made = await bootstrap({ adminUrl: adminUrl(CLIENT.database), passwords: CLIENT.passwords, rolePrefix: CLIENT.prefix, tenantId: CLIENT.tenantId, tenantSlug: CLIENT.slug, tenantName: "E2E Client", profile: "property-client", clientName: "E2E Client", clientEmail: NEWCOMER, ...base });
+  const made = await bootstrap({ adminUrl: adminUrl(CLIENT.database), passwords: CLIENT.passwords, rolePrefix: CLIENT.prefix, tenantId: CLIENT.tenantId, tenantSlug: CLIENT.slug, tenantName: CLIENT_NAME, profile: "property-client", clientName: CLIENT_NAME, clientEmail: NEWCOMER, ...base });
   const ownersOwnId = (await asAdmin(OWNER.database, (c) => c.query("select member_id from members where role = 'owner'"))).rows[0].member_id;
   step(`two databases set up; the client's start names its members (owner ${made.members.owner.slice(0, 8)}…, client ${made.members.client.slice(0, 8)}…)`);
 
@@ -99,7 +115,7 @@ async function main() {
   const clientRunner = await start(process.execPath, ["dist/index.js"], runnerEnv(CLIENT, clientPort, {
     // Started where nothing of the owner's sits beside it, as in the client's image (it refuses to start otherwise).
     WH_ROOT: mkdtempSync(path.join(tmpdir(), "wh-client-root-")),
-    WH_TENANT_PROFILE: "property-client", WH_REQUIRE_MEMBER: "1", WH_TENANT_SLUG: CLIENT.slug, WH_TENANT_NAME: "E2E Client", WH_CLIENT_NAME: "E2E Client", WH_CLIENT_EMAIL: NEWCOMER,
+    WH_TENANT_PROFILE: "property-client", WH_REQUIRE_MEMBER: "1", WH_TENANT_SLUG: CLIENT.slug, WH_TENANT_NAME: CLIENT_NAME, WH_CLIENT_NAME: CLIENT_NAME, WH_CLIENT_EMAIL: NEWCOMER,
   }), RUNNER, listening);
   assert.ok(clientRunner.lines.some((l) => l.startsWith("property: DRY RUN")));
   const siteEnv = {
@@ -108,7 +124,8 @@ async function main() {
     WH_RUNNER_URL: `http://127.0.0.1:${ownerPort}`, WH_API_TOKEN: OWNER.token,
     [`WH_RUNNER_URL_${CLIENT.slug.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`]: `http://127.0.0.1:${clientPort}`, [`WH_API_TOKEN_${CLIENT.slug.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`]: CLIENT.token,
   };
-  await start(process.execPath, [require.resolve("next/dist/bin/next", { paths: [ROOT] }), "start", "-p", String(sitePort), "-H", "127.0.0.1"], siteEnv, ROOT, /Ready in|started server|Local:/i);
+  const startSite = () => start(process.execPath, [require.resolve("next/dist/bin/next", { paths: [ROOT] }), "start", "-p", String(sitePort), "-H", "127.0.0.1"], siteEnv, ROOT, /Ready in|started server|Local:/i);
+  let site = await startSite();
   const SITE = `http://127.0.0.1:${sitePort}`;
   step("the owner's runner (standby), the client's runner (dry run) and the site are up, each with only its own variables");
 
@@ -146,7 +163,7 @@ async function main() {
   step("signed out: the room redirects to sign-in and the proxy answers 401");
 
   // 2. A new person signs up: pending, sees the holding page, reaches nothing.
-  const pending = await signIn(NEWCOMER, "E2E Client");
+  const pending = await signIn(NEWCOMER, CLIENT_NAME);
   assert.deepEqual([pending.role, new URL(pending.landed).pathname], ["pending", "/house/pending"]);
   assert.match((await http(pending.cookie, "GET", "/house/pending")).text, /Your account is being set up/);
   for (const page of ["/house/property", "/house"]) assert.equal(new URL((await http(pending.cookie, "GET", page)).location, SITE).pathname, "/house/pending");
@@ -156,7 +173,7 @@ async function main() {
   // 3. The owner sees the sign-up and approves it onto the client's tenant.
   const owner = makeSession({ email: OPERATOR, member: ownersOwnId, tenant: OWNER.slug, role: "owner" }, { env });
   const asked = (await api(owner, "GET", "v1/accounts")).json.accounts;
-  assert.deepEqual(asked.map((a) => [a.email, a.name, a.status, a.verified]), [[NEWCOMER, "E2E Client", "pending", true]]);
+  assert.deepEqual(asked.map((a) => [a.email, a.name, a.status, a.verified]), [[NEWCOMER, CLIENT_NAME, "pending", true]]);
   assert.equal((await api(owner, "POST", `v1/accounts/${asked[0].id}/approve`, { tenant: "e2e-nowhere", member: made.members.client })).status, 422);
   assert.equal((await api(owner, "POST", `v1/accounts/${asked[0].id}/approve`, { tenant: CLIENT.slug, member: made.members.client })).status, 200);
   assert.match((await http(owner, "GET", "/house/accounts")).text, /Who has asked to sign in/);
@@ -167,9 +184,67 @@ async function main() {
   const client = await signIn(NEWCOMER);
   assert.deepEqual([client.role, new URL(client.landed).pathname, client.identity.tenant, client.identity.member], ["client", "/house/property", CLIENT.slug, made.members.client]);
   assert.deepEqual((await api(client.cookie, "GET", "v1/property/houses")).json.houses, []);
+  const ownerThere = makeSession({ email: OPERATOR, member: made.members.owner, tenant: CLIENT.slug, role: "owner" }, { env });
+
+  // The leads are loaded by the runner's own script, 2,000 to a call: made-up ones, or the real file that was named.
+  const leadsFile = process.env.E2E_LEADS_FILE ? path.resolve(process.env.E2E_LEADS_FILE) : path.join(mkdtempSync(path.join(tmpdir(), "wh-e2e-leads-")), "leads.json");
+  if (!process.env.E2E_LEADS_FILE) writeFileSync(leadsFile, JSON.stringify(fixtureLeads(2600)));
+  const fileLeads = JSON.parse(readFileSync(leadsFile, "utf8"));
+  const importLeads = (args, token = CLIENT.token) => new Promise((resolve) => {
+    const child = spawn(process.execPath, ["dist/import-leads.js", "--file", leadsFile, "--version", LEADS_VERSION, "--member", made.members.owner, ...args], { cwd: RUNNER, stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH ?? "", WH_API_TOKEN: token } });
+    let out = "";
+    child.stdout.on("data", (c) => { out += c; });
+    child.stderr.on("data", (c) => { out += c; });
+    child.on("exit", (code) => resolve({ code, out }));
+  });
+  const cellsOf = (rows) => { const m = {}; for (const l of rows) { const k = `${l.market} sell ${l.sell_rating} profit ${l.profit_rating}`; m[k] = (m[k] ?? 0) + 1; } return m; };
+
+  /** Keep everything up for a person to look at. The file is given the site's address and a fresh sign-in link for the made-up client. */
+  const hold = async (file, what) => {
+    clock += 61_000;
+    const plan = await planSignIn({ email: NEWCOMER }, { env, now: clock, limiter, site: SITE, accounts });
+    writeFileSync(file, JSON.stringify({ site: SITE, room: `${SITE}/house/property`, clientLink: plan?.link ?? null, pid: process.pid }));
+    // A new build of the site is picked up by starting the site again; the runners and the databases stay as they are.
+    let restarting = false;
+    process.on("SIGUSR2", async () => {
+      if (restarting) return;
+      restarting = true;
+      try {
+        site.child.removeAllListeners("exit");
+        const gone = new Promise((resolve) => site.child.once("exit", resolve));
+        site.child.kill("SIGTERM");
+        await gone;
+        site = await startSite();
+        console.log("ok  the site was started again");
+      } catch (err) { console.error(`the site could not be started again: ${err instanceof Error ? err.message : err}`); }
+      restarting = false;
+    });
+    step(`holding (${what}): the site is up at ${SITE}; the sign-in link for the made-up client is in the hold file. Stop this process to shut it down (the databases are then left for the next run to drop).`);
+    await new Promise(() => {});
+  };
+
+  // Show: the room with one real leads file in it and nothing else. Nothing made up is put beside it.
+  if (SHOW) {
+    const loaded = await importLeads(["--url", `http://127.0.0.1:${clientPort}`]);
+    assert.equal(loaded.code, 0, loaded.out);
+    assert.match(loaded.out, /The counts match the file\./);
+    const shownCounts = (await api(client.cookie, "GET", "v1/property/leads/counts")).json.counts;
+    assert.deepEqual(Object.fromEntries(shownCounts.cells.map((c) => [`${c.market} sell ${c.sell} profit ${c.profit}`, c.n])), cellsOf(fileLeads));
+    assert.deepEqual([shownCounts.total, shownCounts.offList], [fileLeads.length, 0]);
+    if (process.env.E2E_LEADS_SUMMARY) {
+      const summaryOf = JSON.parse(readFileSync(path.resolve(process.env.E2E_LEADS_SUMMARY), "utf8"));
+      assert.deepEqual([shownCounts.total, shownCounts.markets.on, shownCounts.markets.off], [summaryOf.leads, summaryOf.for_sale, summaryOf.not_for_sale], "the runner's counts are the list maker's own");
+    }
+    const inRoom = (await asAdmin(CLIENT.database, (c) => c.query(`select (select count(*)::int from properties) as houses, (select count(*)::int from properties where sheet is not null) as sheets,
+      (select count(*)::int from property_decisions) as decisions, (select count(*)::int from property_messages) as emails, (select count(*)::int from property_letters) as letters,
+      (select count(*)::int from property_viewings) as viewings, (select count(*)::int from approvals) as approvals`))).rows[0];
+    assert.deepEqual(inRoom, { houses: fileLeads.length, sheets: 0, decisions: 0, emails: 0, letters: 0, viewings: 0, approvals: 0 }, "nothing but the leads file is in the room");
+    step(`show: ${fileLeads.length} leads from the file named, and nothing else, are in the room (no fixture house, decision, email, letter or viewing)`);
+    await hold(SHOW, "show");
+  }
+
   const fixture = readFileSync(path.join(RUNNER, "test/fixtures/property-list.json"), "utf8");
   assert.equal((await api(client.cookie, "POST", "v1/property/import?version=fixture-v1", fixture)).status, 404, "the import is not the client's");
-  const ownerThere = makeSession({ email: OPERATOR, member: made.members.owner, tenant: CLIENT.slug, role: "owner" }, { env });
   const imported = await api(ownerThere, "POST", "v1/property/import?version=fixture-v1", fixture);
   assert.deepEqual(imported.json, { imported: { total: 18, added: 18, changed: 0, unchanged: 0, onMarket: 8, offMarket: 10 } });
   step("the client signed in to their own room; the owner loaded the fixture list of 18 houses through the site (the client cannot)");
@@ -222,7 +297,7 @@ async function main() {
   assert.equal((await api(client.cookie, "POST", "v1/property/templates/contact", { body: "Telephone 07000 000000" })).status, 200);
   assert.equal((await api(client.cookie, "POST", "v1/property/templates/offer", { subject: "Offer", body: "I offer {{offer_figure}} for {{address}}." })).status, 422, "an offer template without 'subject to contract' is refused");
   assert.equal((await api(ownerThere, "POST", "v1/property/templates/enquire", { subject: "x", body: "y" })).status, 404, "the wording is the client's to change, not the owner's");
-  assert.equal((await api(client.cookie, "POST", "v1/property/templates/letter/preview", {})).json.preview.body.endsWith("Yours sincerely,\n\nE2E Client\nTelephone 07000 000000"), true);
+  assert.equal((await api(client.cookie, "POST", "v1/property/templates/letter/preview", {})).json.preview.body.endsWith(`Yours sincerely,\n\n${CLIENT_NAME}\nTelephone 07000 000000`), true);
   assert.match((await http(client.cookie, "GET", "/house/property/templates")).text, /Your wording/);
   assert.equal((await api(client.cookie, "GET", `v1/property/houses/${on[0].id}`)).json.house.sheet.why.length, 3);
   step("the client read and changed their own wording through the site (a broken offer template is refused; the owner cannot change it)");
@@ -263,16 +338,6 @@ async function main() {
   step("the client's settings (nothing can go without asking in dry run; no switch for an offer), the weekly summary, and stopping everything (only the owner starts it again)");
 
   // 5d. Leads: loaded by the runner's own script in pieces, read through the site, and worked like houses.
-  const leadsFile = process.env.E2E_LEADS_FILE ? path.resolve(process.env.E2E_LEADS_FILE) : path.join(mkdtempSync(path.join(tmpdir(), "wh-e2e-leads-")), "leads.json");
-  if (!process.env.E2E_LEADS_FILE) writeFileSync(leadsFile, JSON.stringify(fixtureLeads(2600)));
-  const fileLeads = JSON.parse(readFileSync(leadsFile, "utf8"));
-  const importLeads = (args, token = CLIENT.token) => new Promise((resolve) => {
-    const child = spawn(process.execPath, ["dist/import-leads.js", "--file", leadsFile, "--version", "e2e-leads-v1", "--member", made.members.owner, ...args], { cwd: RUNNER, stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH ?? "", WH_API_TOKEN: token } });
-    let out = "";
-    child.stdout.on("data", (c) => { out += c; });
-    child.stderr.on("data", (c) => { out += c; });
-    child.on("exit", (code) => resolve({ code, out }));
-  });
   // It will not send anything anywhere but this machine unless it is told to, and then only over https.
   const elsewhere = await importLeads(["--url", "https://runner.example.test"]);
   assert.deepEqual([elsewhere.code, /that address is not this machine\. Nothing was sent\./.test(elsewhere.out)], [1, true], elsewhere.out);
@@ -287,10 +352,9 @@ async function main() {
   for (const secret of [CLIENT.token, OWNER.token]) assert.ok(!loaded.out.includes(secret) && !wrongToken.out.includes(secret), "a token was printed");
   // The counts, through the site, against the file itself (and the list maker's own summary of it, when given).
   const leadCounts = (await api(client.cookie, "GET", "v1/property/leads/counts")).json.counts;
-  const cellsOf = (rows) => { const m = {}; for (const l of rows) { const k = `${l.market} sell ${l.sell_rating} profit ${l.profit_rating}`; m[k] = (m[k] ?? 0) + 1; } return m; };
   const held = Object.fromEntries(leadCounts.cells.map((c) => [`${c.market} sell ${c.sell} profit ${c.profit}`, c.n]));
   assert.deepEqual(held, cellsOf(fileLeads));
-  assert.deepEqual([leadCounts.total, leadCounts.markets.on, leadCounts.markets.off, leadCounts.offList, leadCounts.version], [fileLeads.length, fileLeads.filter((l) => l.market === "on").length, fileLeads.filter((l) => l.market === "off").length, 0, { label: "e2e-leads-v1", complete: true, at: leadCounts.version.at }]);
+  assert.deepEqual([leadCounts.total, leadCounts.markets.on, leadCounts.markets.off, leadCounts.offList, leadCounts.version], [fileLeads.length, fileLeads.filter((l) => l.market === "on").length, fileLeads.filter((l) => l.market === "off").length, 0, { label: LEADS_VERSION, complete: true, at: leadCounts.version.at }]);
   const nextOf = {}; for (const l of fileLeads) nextOf[l.next] = (nextOf[l.next] ?? 0) + 1;
   assert.deepEqual(Object.fromEntries(leadCounts.next.map((x) => [x.next, x.n])), nextOf);
   if (process.env.E2E_LEADS_SUMMARY) {
@@ -348,6 +412,18 @@ async function main() {
   assert.deepEqual([waitingBatch.count, waitingBatch.first.some((l) => batch.first.some((b) => b.propertyId === l.propertyId))], [5, false]);
   step("letters prepared together through the site: 12 to The Owner, the first three shown in full with the wording; a yes for anything but what was shown is refused; the client's one yes recorded on all 12 (dry run: nothing posted)");
 
+  // Where each house stands, read through the site by the client and by the owner; nobody else, and nothing can be sent to it.
+  const pipeline = (await api(client.cookie, "GET", "v1/property/pipeline")).json;
+  const stageOf = Object.fromEntries(pipeline.stages.map((st) => [st.stage, st]));
+  assert.deepEqual(pipeline.stages.map((st) => st.stage), ["waiting", "interested", "draft", "letter_approved", "email_approved", "viewing_booked", "viewed", "passed"]);
+  assert.deepEqual([stageOf.passed.count, stageOf.passed.houses.map((h) => h.id).sort()], [2, [on[3].id, leadB.id].sort()]);
+  // Twelve letters approved together; the one approved by itself is for a house that also has a viewing booked, which is where that house stands.
+  assert.deepEqual([stageOf.viewed.houses.map((h) => h.id), stageOf.letter_approved.count, stageOf.viewing_booked.houses.some((h) => h.id === off[0].id), stageOf.waiting.count >= 6], [[on[1].id], 12, true, true]);
+  assert.ok(stageOf.waiting.houses.filter((h) => h.items.some((i) => i.batchId === waitingBatch.id)).length === 5, "the letters prepared together say which batch they are of");
+  assert.deepEqual((await api(ownerThere, "GET", "v1/property/pipeline")).json, pipeline);
+  assert.deepEqual([(await api(pending.cookie, "GET", "v1/property/pipeline")).status, (await api(client.cookie, "POST", "v1/property/pipeline", {})).status], [404, 404]);
+  step("the pipeline through the site: eight places, each house in one; the same for the client and the owner; nothing can be sent to it");
+
   // The summary, written again now that there are leads.
   assert.equal((await api(ownerThere, "POST", `v1/rooms/${CLIENT.slug}-property:property/run`, {})).status, 202);
   for (let i = 0; i < 40 && summaries.length < 2; i += 1) {
@@ -379,6 +455,12 @@ async function main() {
     let cookie = null;
     const proxy = createServer(async (req, res) => {
       try {
+        // A page 390 wide is shown in a frame of that width (Chrome will not open a window so narrow). The frame's page comes from here, so that Chrome waits for what loads inside it.
+        if (req.url.startsWith("/__frame?")) {
+          const q = new URL(req.url, "http://frame").searchParams;
+          res.writeHead(200, { "content-type": "text/html" });
+          return res.end(`<!doctype html><html><body style="margin:0;background:#fff"><iframe src="${q.get("u")}" width="390" height="${Number(q.get("h"))}" style="border:0;display:block;margin:0 auto"></iframe></body></html>`);
+        }
         const upstream = await fetch(`${SITE}${req.url}`, { headers: { ...(cookie ? { cookie: `wh_session=${cookie}` } : {}), accept: req.headers.accept ?? "*/*" }, redirect: "manual" });
         const headers = {};
         for (const name of ["content-type", "location"]) if (upstream.headers.get(name)) headers[name] = upstream.headers.get(name).replace(SITE, `http://127.0.0.1:${shotPort}`);
@@ -392,50 +474,40 @@ async function main() {
     const run = (command, args) => new Promise((resolve) => { const c = spawn(command, args, { stdio: "ignore" }); const t = setTimeout(() => c.kill("SIGKILL"), 60_000); c.on("exit", () => { clearTimeout(t); resolve(); }); });
     const shoot = async (name, route, who, heights) => {
       cookie = who;
-      for (const [width, height] of [[390, heights[0]], [1280, heights[1]]]) {
+      for (const [width, height] of [[390, heights[0]], [1440, heights[1]]]) {
         const out = path.join(SHOTS, `${name}-${width}.png`);
         const url = `http://127.0.0.1:${shotPort}${route}`;
         if (width === 390) {
-          const frame = path.join(SHOTS, `.frame-${name}.html`);
-          writeFileSync(frame, `<!doctype html><html><body style="margin:0;background:#fff"><iframe src="${url}" width="390" height="${height}" style="border:0;display:block;margin:0 auto"></iframe></body></html>`);
-          await run(chrome, ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1", "--virtual-time-budget=9000", `--window-size=600,${height}`, `--screenshot=${out}`, `file://${frame}`]);
+          await run(chrome, ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1", "--virtual-time-budget=15000", `--window-size=600,${height}`, `--screenshot=${out}`, `http://127.0.0.1:${shotPort}/__frame?h=${height}&u=${encodeURIComponent(route)}`]);
           await run("sips", ["--cropToHeightWidth", String(height), "390", out]);
-          await run("rm", ["-f", frame]);
         } else {
-          await run(chrome, ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1", "--virtual-time-budget=9000", `--window-size=${width},${height}`, `--screenshot=${out}`, url]);
+          await run(chrome, ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1", "--virtual-time-budget=15000", `--window-size=${width},${height}`, `--screenshot=${out}`, url]);
         }
       }
     };
     await shoot("running-01-sign-in", "/house/sign-in", null, [760, 800]);
     await shoot("running-02-pending", "/house/pending", pending.cookie, [620, 700]);
-    await shoot("running-03-houses", "/house/property?list=short", client.cookie, [3300, 1750]);
-    await shoot("running-04-deal-sheet-on-market", `/house/property?house=${on[0].id}`, client.cookie, [3100, 2250]);
-    await shoot("running-05-deal-sheet-off-market", `/house/property?house=${off[0].id}`, client.cookie, [3600, 2500]);
-    await shoot("running-06-offer-draft", `/house/property?house=${on[4].id}`, client.cookie, [3100, 2300]);
-    await shoot("running-07-passed", `/house/property?house=${on[3].id}`, client.cookie, [2300, 1500]);
-    await shoot("running-08-owner-sign-ups", "/house/accounts", owner, [900, 800]);
-    await shoot("running-09-owner-in-client-room", "/house/property", ownerThere, [1500, 1300]);
-    await shoot("running-10-templates", "/house/property/templates", client.cookie, [1500, 1250]);
-    await shoot("running-11-settings", "/house/property/settings", client.cookie, [3700, 2500]);
-    await shoot("running-12-weekly-summary", "/house/property/summary", client.cookie, [2600, 1700]);
-    await shoot("running-13-leads", "/house/property", client.cookie, [5200, 2600]);
-    await shoot("running-14-lead-not-for-sale", `/house/property?house=${leadA.id}`, client.cookie, [3800, 2300]);
-    await shoot("running-15-lead-for-sale", `/house/property?house=${onLeads[0].id}`, client.cookie, [3200, 2100]);
-    await shoot("running-16-letters-prepared-together", `/house/property?batch=${waitingBatch.id}`, client.cookie, [6200, 3400]);
-    await shoot("running-17-owner-in-client-leads", "/house/property", ownerThere, [3000, 1800]);
+    await shoot("running-03-leads", "/house/property", client.cookie, [5200, 2400]);
+    await shoot("running-04-lead-not-for-sale", `/house/property?house=${leadA.id}`, client.cookie, [5600, 2600]);
+    await shoot("running-05-lead-for-sale", `/house/property?house=${onLeads[0].id}`, client.cookie, [5600, 2600]);
+    await shoot("running-06-letters-prepared-together", `/house/property?batch=${waitingBatch.id}`, client.cookie, [7600, 3600]);
+    await shoot("running-07-short-list", "/house/property?list=short", client.cookie, [5200, 2600]);
+    await shoot("running-08-short-list-house-for-sale", `/house/property?house=${on[0].id}`, client.cookie, [7200, 3600]);
+    await shoot("running-09-short-list-house-not-for-sale", `/house/property?house=${off[0].id}`, client.cookie, [6400, 3200]);
+    await shoot("running-10-offer-draft", `/house/property?house=${on[4].id}`, client.cookie, [6400, 3200]);
+    await shoot("running-11-passed", `/house/property?house=${on[3].id}`, client.cookie, [5200, 2400]);
+    await shoot("running-12-today", "/house/property?tab=today", client.cookie, [4200, 2600]);
+    await shoot("running-13-pipeline", "/house/property?tab=pipeline", client.cookie, [3600, 2400]);
+    await shoot("running-14-settings", "/house/property/settings", client.cookie, [4600, 3000]);
+    await shoot("running-15-your-wording", "/house/property/templates", client.cookie, [2400, 1800]);
+    await shoot("running-16-owner-sign-ups", "/house/accounts", owner, [900, 800]);
+    await shoot("running-17-owner-in-client-room", "/house/property", ownerThere, [5400, 2600]);
     proxy.close();
     step(`screenshots of the running pages written to ${path.relative(ROOT, SHOTS)}`);
   }
 
   // Hold: keep the two runners, the site and both throwaway databases up so a person can look at the room in a browser.
-  // E2E_HOLD names a file that is given the site's address and a fresh sign-in link for the made-up client. Stop the process to end it.
-  if (process.env.E2E_HOLD) {
-    clock += 61_000;
-    const plan = await planSignIn({ email: NEWCOMER }, { env, now: clock, limiter, site: SITE, accounts });
-    writeFileSync(path.resolve(process.env.E2E_HOLD), JSON.stringify({ site: SITE, room: `${SITE}/house/property`, clientLink: plan?.link ?? null }));
-    step(`holding: the site is up at ${SITE}; the sign-in link for the made-up client is in the hold file. Stop this process to shut it down (the databases are then left for the next run to drop).`);
-    await new Promise(() => {});
-  }
+  if (process.env.E2E_HOLD) await hold(path.resolve(process.env.E2E_HOLD), "after the whole run");
 
   // 7b. The pre-flight script, against these runners and this site: every line passes; with the two tokens the wrong
   // way round it fails and says so; and neither run prints a token, the secret or a session.

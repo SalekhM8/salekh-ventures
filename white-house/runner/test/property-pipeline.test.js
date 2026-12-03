@@ -69,10 +69,10 @@ test("each house stands in one place, the first that fits; set-aside letters and
   // What a house carries: its address, whether it is for sale and how, the decision, what is in hand, its viewings. Nothing about a person.
   const { at, ...waiting } = of(off[2].id);
   assert.match(at, /^2026-12-02T10:00:00\.000Z$/);
-  assert.deepEqual(waiting, { id: off[2].id, address: off[2].address, postcode: off[2].postcode, market: "off", priceKind: null, decision: null, items: [{ type: "letter", kind: null, status: "waiting_for_you" }], viewings: [] });
-  assert.deepEqual([of(on[1].id).priceKind, of(on[1].id).items], ["asking", [{ type: "email", kind: "enquire", status: "waiting_for_you" }]]);
-  assert.deepEqual(of(on[2].id).items, [{ type: "email", kind: "enquire", status: "approved_not_sent" }]);
-  assert.deepEqual(of(on[0].id).items, [{ type: "email", kind: "enquire", status: "draft" }]);
+  assert.deepEqual(waiting, { id: off[2].id, address: off[2].address, postcode: off[2].postcode, market: "off", priceKind: null, decision: null, items: [{ type: "letter", kind: null, status: "waiting_for_you", batchId: null }], viewings: [] });
+  assert.deepEqual([of(on[1].id).priceKind, of(on[1].id).items], ["asking", [{ type: "email", kind: "enquire", status: "waiting_for_you", batchId: null }]]);
+  assert.deepEqual(of(on[2].id).items, [{ type: "email", kind: "enquire", status: "approved_not_sent", batchId: null }]);
+  assert.deepEqual(of(on[0].id).items, [{ type: "email", kind: "enquire", status: "draft", batchId: null }]);
   assert.deepEqual(of(off[4].id).viewings, [{ at: "2026-12-09T10:30:00.000Z", status: "booked" }]);
   assert.deepEqual(of(off[5].id).viewings, [{ at: "2026-12-01T10:30:00.000Z", status: "done" }]);
   assert.deepEqual([of(off[0].id).decision, of(off[1].id).decision], ["interested", "pass"]);
@@ -85,6 +85,10 @@ test("each house stands in one place, the first that fits; set-aside letters and
   await post(`/v1/property/houses/${off[0].id}/viewings`, { at: "2026-12-11T09:00:00Z", how: "owner" });
   const later = placed(await r.pipeline());
   assert.deepEqual([later.passed.includes(off[4].id), later.viewing_booked, later.waiting.includes(off[5].id), later.viewed, later.interested], [true, [off[0].id], true, [], []]);
+  // Letters prepared together say so, so that they can be shown as one thing to read and answer.
+  const batch = (await post("/v1/property/letter-batches", { n: 2, filter: {} })).batch;
+  const together = (await r.pipeline()).stages[0].houses.filter((h) => h.items.some((i) => i.batchId === batch.id));
+  assert.deepEqual([batch.count, together.length, together.every((h) => h.items.length === 1 && h.items[0].status === "waiting_for_you")], [2, 2, true]);
 });
 
 test("it is a read: the client, the owner and nobody else; nothing is written; another client's room is its own", async () => {

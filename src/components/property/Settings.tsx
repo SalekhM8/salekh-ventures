@@ -1,13 +1,13 @@
 "use client";
 
-/* The client's own settings: what may go without asking, for which houses and after how long a wait; their limits;
-   which emails they are sent; who must never be contacted; and stopping everything.
-   Built to the static design white-house/design/property/10-settings.html.
+/* The client's own settings, as the first part of the Settings tab: what may go without asking, for which houses and
+   after how long a wait; their limits; which emails they are sent; who must never be contacted; and stopping everything.
 
-   Nothing here decides anything. Whether a switch can be turned on is the runner's to say: this page shows the
+   Nothing here decides anything. Whether a switch can be turned on is the runner's to say: this shows the
    runner's checklist, asks, and shows the answer. An offer has no switch, here or anywhere. */
 
 import { useCallback, useEffect, useState } from "react";
+import { call, plural, Seg } from "./common";
 
 type Kind = "enquire" | "viewing" | "letter";
 interface Condition { key: string; ok: boolean; text: string }
@@ -24,15 +24,6 @@ interface Suppressed { kind: string; value: string; reason: string; at: string }
 const NAME: Record<Kind, string> = { enquire: "Enquiries to estate agents", viewing: "Viewing requests to estate agents", letter: "Letters to owners" };
 const KIND_WORD: Record<string, string> = { email: "Email address", domain: "A firm's whole domain", postal_address: "Postal address" };
 
-async function call<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<{ ok: boolean; status: number; body: T & { reason?: string } }> {
-  try {
-    const res = await fetch(`/api/house/v1/${path}`, { method, headers: body === undefined ? undefined : { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body), cache: "no-store" });
-    return { ok: res.ok, status: res.status, body: (await res.json().catch(() => ({}))) as T & { reason?: string } };
-  } catch {
-    return { ok: false, status: 0, body: {} as T & { reason?: string } };
-  }
-}
-
 /** What the runner said, in plain words. */
 function explain(status: number, reason: string | undefined): string {
   if (status === 403) return "Only the client can change these settings.";
@@ -43,18 +34,12 @@ function explain(status: number, reason: string | undefined): string {
   return "It could not be saved just now. Try again.";
 }
 
+const ON_OFF = [["on", "On"], ["off", "Off"]] as const;
 function OnOff({ on, disabled, set, label }: { on: boolean; disabled: boolean; set: (on: boolean) => void; label: string }) {
-  return (
-    <span className="onoff" role="group" aria-label={label}>
-      <button type="button" className={on ? "sel" : undefined} aria-pressed={on} disabled={disabled} onClick={() => !on && set(true)}>On</button>
-      <button type="button" className={on ? undefined : "sel"} aria-pressed={!on} disabled={disabled} onClick={() => on && set(false)}>Off</button>
-    </span>
-  );
+  return <Seg items={ON_OFF} value={on ? "on" : "off"} label={label} disabled={disabled} onChange={(v) => { if ((v === "on") !== on) set(v === "on"); }} />;
 }
 
-const Tick = ({ c }: { c: Condition }) => <div className="tick"><b className={`state ${c.ok ? "done" : "failed"}`}>{c.ok ? "Yes" : "No"}</b><span>{c.text}</span></div>;
-
-export function Settings({ role, who }: { role: "client" | "owner"; who: string }) {
+export function SettingsPanels({ role }: { role: "client" | "owner" }) {
   const canEdit = role === "client";
   const [view, setView] = useState<View | null>(null);
   const [list, setList] = useState<Suppressed[]>([]);
@@ -130,7 +115,7 @@ export function Settings({ role, who }: { role: "client" | "owner"; who: string 
     if (r.ok) setStop({ kind: stop.kind, value: "", reason: "" });
     setSaid({ dnc: r.ok ? (r.body.added ? "Added. Nothing will be sent or posted to it." : "It was already on the list.") : r.status === 422 ? "Check the address, and say why: both are needed." : "It could not be added just now. Try again." });
   };
-  const note = (where: string) => said[where] && <p role="status" className="state" style={{ marginTop: 10 }}>{said[where]}</p>;
+  const note = (where: string) => said[where] && <p role="status"><b>{said[where]}</b></p>;
   const s = view?.settings;
 
   const auto = (kind: Kind) => {
@@ -138,118 +123,98 @@ export function Settings({ role, who }: { role: "client" | "owner"; who: string 
     const on = s.auto[kind].on;
     const ready = view.conditions[kind].every((c) => c.ok);
     return (
-      <div className="switch">
-        <div>
-          <b>{NAME[kind]}</b>
-          <p className="small" style={{ marginTop: 2 }}>{on ? "On. Each one waits, then goes without asking you." : ready ? "Can be turned on: every line below says Yes." : "Cannot be turned on yet. Every line must say Yes."}</p>
-          {view.conditions[kind].map((c) => <Tick key={c.key} c={c} />)}
-          {note(kind)}
+      <div className="inset stack">
+        <div className="sheethead" style={{ alignItems: "center" }}>
+          <div style={{ minWidth: 0 }}><b>{NAME[kind]}</b><p className="small" style={{ marginTop: 2 }}>{on ? "On. Each one waits, then goes without asking you." : ready ? "Can be turned on: every line below says Yes." : "Cannot be turned on yet. Every line must say Yes."}</p></div>
+          <OnOff on={on} label={NAME[kind]} disabled={busy || !canEdit || (!on && (!ready || view.stopped))} set={(next) => save(kind, { auto: { [kind]: next } }, next ? "Turned on. Nothing that is already in your room will be sent by this: only houses added from now on." : "Turned off. Anything that was waiting to go now needs your yes.")} />
         </div>
-        <OnOff on={on} label={NAME[kind]} disabled={busy || !canEdit || (!on && (!ready || view.stopped))} set={(next) => save(kind, { auto: { [kind]: next } }, next ? "Turned on. Nothing that is already in your room will be sent by this: only houses added from now on." : "Turned off. Anything that was waiting to go now needs your yes.")} />
+        <table className="key" style={{ marginTop: 0 }}><tbody>{view.conditions[kind].map((c) => <tr key={c.key}><td>{c.text}</td><td>{c.ok ? "Yes" : "No"}</td></tr>)}</tbody></table>
+        {note(kind)}
       </div>
     );
   };
 
+  if (problem) return <article className="glass sheet mid"><p role="alert">{problem}</p></article>;
+  if (!view || !s) return <article className="glass sheet mid"><p className="small">Loading your settings…</p></article>;
+  const NOTICES = [["newHouses", "New houses have been added", "One email each time a list is loaded."], ["waiting", "Something has waited for your yes", `After it has waited ${plural(s.notify.waitingHours, "hour")}.`],
+    ["autoSends", "What was sent without asking", "Once a day, if anything was."], ["weekly", "Your Friday summary is ready", "Fridays at 8am."]] as const;
   return (
-    <div className="prop">
-      <header className="bar"><div className="brand">The White House<span>Property</span></div><div className="who"><span className="name">{who}</span>{view && <span className={`state ${view.mode === "dry_run" ? "waiting" : "done"}`}>{view.mode === "dry_run" ? "Dry run: nothing is sent" : "Sending is on"}</span>}</div></header>
-      <main className="wrap narrow">
-        <a className="link" href="/house/property">All houses</a>
-        <h1 style={{ marginTop: 12 }}>Settings.</h1>
-        <p className="lede">What may go without asking you first, your own limits, and which emails we send you. Everything that sends is off until you turn it on.</p>
-        {problem && <p role="alert" className="lede">{problem}</p>}
-        {!canEdit && view && <p className="small" style={{ marginTop: 8 }}>Only the client can change these. You can read them, and you can stop everything.</p>}
-        {view && s && (
-          <>
-            <div className="card" style={{ marginTop: 16 }}>
-              <p className="label">Sending without asking</p>
-              <p className="small" style={{ marginTop: 6 }}>When one of these is on, a new house that matches your rules is drafted and sent after a wait, with no yes from you. Each one is listed in your room and you can stop it during the wait.{view.scheduled > 0 ? ` ${view.scheduled} ${view.scheduled === 1 ? "is" : "are"} waiting to go now.` : ""}</p>
-              {auto("enquire")}
-              {auto("viewing")}
-              <div className="switch"><div><b>Offers</b><p className="small" style={{ marginTop: 2 }}>Never sent without your yes. There is no switch for this.</p></div><span className="state idle" style={{ whiteSpace: "nowrap" }}>Always asks you</span></div>
-              {auto("letter")}
-              <p className="small" style={{ marginTop: 12 }}>And for each one, always: {view.always.email.map((line) => line.charAt(0).toLowerCase() + line.slice(1)).join("; ")}.</p>
-            </div>
+    <section className="mid" style={{ display: "grid", gap: 18 }}>
+      {!canEdit && <p className="small" style={{ padding: "0 6px" }}>Only the client can change these. You can read them, and you can stop everything.</p>}
+      <article className="glass setup">
+        <div><h2 className="sub">Sending without asking</h2><p className="small" style={{ marginTop: 6 }}>When one of these is on, a new house that matches what you set below is drafted and sent after a wait, with no yes from you. Each one is listed in your room and you can stop it during the wait.{view.scheduled > 0 ? ` ${view.scheduled} ${view.scheduled === 1 ? "is" : "are"} waiting to go now.` : ""}</p></div>
+        {auto("enquire")}
+        {auto("viewing")}
+        <div className="inset"><div className="sheethead" style={{ alignItems: "center" }}><div><b>Offers</b><p className="small" style={{ marginTop: 2 }}>Never sent without your yes. There is no switch for this.</p></div><span className="pill q">Always asks you</span></div></div>
+        {auto("letter")}
+        <p className="small">And for each one, always: {view.always.email.map((line) => line.charAt(0).toLowerCase() + line.slice(1)).join("; ")}.</p>
+      </article>
 
-            <div className="card" style={{ marginTop: 12 }}>
-              <p className="label">Which houses, and the wait</p>
-              <div className="two" style={{ marginTop: 4, gap: 10 }}>
-                <div>
-                  <label className="flabel" htmlFor="st-rating">Profit rating of at least</label>
-                  <select id="st-rating" className="field" value={rating} disabled={!canEdit} onChange={(e) => setRating(e.target.value)}>
-                    <option value="">Not set</option>{[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n} of 5</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="flabel" htmlFor="st-areas">Only in these postcode areas (empty means any)</label>
-                  <input id="st-areas" className="field" placeholder="The first half of a postcode, with commas between" value={areas} readOnly={!canEdit} onChange={(e) => setAreas(e.target.value.slice(0, 400))} />
-                </div>
-              </div>
-              <label className="flabel" htmlFor="st-wait">Wait before sending, in minutes, so you can stop it</label>
-              <input id="st-wait" className="field" style={{ maxWidth: 220 }} inputMode="numeric" value={wait} readOnly={!canEdit} onChange={(e) => setWait(e.target.value.slice(0, 5))} />
-              <p className="small" style={{ marginTop: 10 }}>Between 5 minutes and a day. Turning sending on never sends anything that was drafted before you turned it on.</p>
-              {canEdit && <div className="row" style={{ marginTop: 14 }}><button type="button" className="pill k" disabled={busy} onClick={saveRules}>Save</button></div>}
-              {note("rules")}
-            </div>
+      <article className="glass setup">
+        <div><h2 className="sub">Which houses, and the wait</h2><p className="small" style={{ marginTop: 6 }}>Between 5 minutes and a day. Turning sending on never sends anything that was drafted before you turned it on.</p></div>
+        <div className="fields-grid">
+          <label>Profit rating of at least
+            <select value={rating} disabled={!canEdit} onChange={(e) => setRating(e.target.value)}><option value="">Not set</option>{[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n} of 5</option>)}</select>
+          </label>
+          <label>Only in these postcode areas (empty means any)<input placeholder="WA2, WA9" value={areas} readOnly={!canEdit} onChange={(e) => setAreas(e.target.value.slice(0, 400))} /></label>
+          <label>Wait before sending, in minutes, so you can stop it<input inputMode="numeric" value={wait} readOnly={!canEdit} onChange={(e) => setWait(e.target.value.slice(0, 5))} /></label>
+        </div>
+        {canEdit && <div className="actions"><button type="button" className="btn primary" disabled={busy} onClick={saveRules}>Save</button></div>}
+        {note("rules")}
+      </article>
 
-            <div className="card" style={{ marginTop: 12 }}>
-              <p className="label">Your limits</p>
-              <div className="two" style={{ marginTop: 4, gap: 10 }}>
-                <div><label className="flabel" htmlFor="st-emails">Emails to agents, a day</label><input id="st-emails" className="field" placeholder="Not set" inputMode="numeric" value={emails} readOnly={!canEdit} onChange={(e) => setEmails(e.target.value.slice(0, 4))} /></div>
-                <div><label className="flabel" htmlFor="st-letters">Letters, a day</label><input id="st-letters" className="field" placeholder="Not set" inputMode="numeric" value={letters} readOnly={!canEdit} onChange={(e) => setLetters(e.target.value.slice(0, 4))} /></div>
-              </div>
-              <label className="flabel" htmlFor="st-money">Money on titles and post, a month, in pounds</label>
-              <input id="st-money" className="field" style={{ maxWidth: 220 }} placeholder="Not set" inputMode="decimal" value={money} readOnly={!canEdit} onChange={(e) => setMoney(e.target.value.slice(0, 9))} />
-              <p className="small" style={{ marginTop: 10 }}>These hold back what goes without asking. What you send by hand has its own daily limit, which we set.</p>
-              {canEdit && <div className="row" style={{ marginTop: 14 }}><button type="button" className="pill k" disabled={busy} onClick={saveLimits}>Save</button></div>}
-              {note("limits")}
-            </div>
+      <article className="glass setup">
+        <div><h2 className="sub">Your limits</h2><p className="small" style={{ marginTop: 6 }}>These hold back what goes without asking. What you send by hand has its own daily limit, which we set.</p></div>
+        <div className="fields-grid">
+          <label>Emails to agents, a day<input placeholder="Not set" inputMode="numeric" value={emails} readOnly={!canEdit} onChange={(e) => setEmails(e.target.value.slice(0, 4))} /></label>
+          <label>Letters, a day<input placeholder="Not set" inputMode="numeric" value={letters} readOnly={!canEdit} onChange={(e) => setLetters(e.target.value.slice(0, 4))} /></label>
+          <label>Money on titles and post, a month, in pounds<input placeholder="Not set" inputMode="decimal" value={money} readOnly={!canEdit} onChange={(e) => setMoney(e.target.value.slice(0, 9))} /></label>
+        </div>
+        {canEdit && <div className="actions"><button type="button" className="btn primary" disabled={busy} onClick={saveLimits}>Save</button></div>}
+        {note("limits")}
+      </article>
 
-            <div className="card" style={{ marginTop: 12 }}>
-              <p className="label">Emails we send you</p>
-              <p className="small" style={{ marginTop: 6 }}>To the address you sign in with. A count and a link only: never an address or a figure.</p>
-              {([["newHouses", "New houses have been added", "One email each time a list is loaded."], ["waiting", "Something has waited for your yes", `After it has waited ${s.notify.waitingHours} ${s.notify.waitingHours === 1 ? "hour" : "hours"}.`],
-                ["autoSends", "What was sent without asking", "Once a day, if anything was."], ["weekly", "Your Friday summary is ready", "Fridays at 8am."]] as const).map(([key, title, line]) => (
-                <div className="switch" key={key}><div><b>{title}</b><p className="small" style={{ marginTop: 2 }}>{line}</p></div><OnOff on={s.notify[key]} label={title} disabled={busy || !canEdit} set={(next) => save("notify", { notify: { [key]: next } })} /></div>
-              ))}
-              {canEdit && (
-                <div className="row" style={{ marginTop: 12, alignItems: "center" }}>
-                  <label className="small" htmlFor="st-hours">Tell me after it has waited this many hours</label>
-                  <input id="st-hours" className="field" style={{ maxWidth: 90 }} inputMode="numeric" value={hours} onChange={(e) => setHours(e.target.value.slice(0, 2))} />
-                  <button type="button" className="pill s" disabled={busy || whole(hours) == null} onClick={() => save("notify", { notify: { waitingHours: whole(hours) } })}>Save</button>
-                </div>
-              )}
-              {note("notify")}
-            </div>
-
-            <div className="card" style={{ marginTop: 12 }}>
-              <p className="label">Never contact</p>
-              <p className="small" style={{ marginTop: 6 }}>Nothing is ever sent or posted to an address on this list. Once added it stays: there is no taking one off.</p>
-              {list.length === 0 ? <p className="small" style={{ marginTop: 10 }}>Nothing is on the list.</p> : <ul className="bul">{list.map((x) => <li key={`${x.kind}-${x.value}`}>{x.value} <span className="small">({(KIND_WORD[x.kind] ?? x.kind).toLowerCase()}: {x.reason})</span></li>)}</ul>}
-              <label className="flabel" htmlFor="st-dk">Add one</label>
-              <div className="two" style={{ marginTop: 0, gap: 10 }}>
-                <select id="st-dk" className="field" value={stop.kind} onChange={(e) => setStop({ ...stop, kind: e.target.value })}>{Object.entries(KIND_WORD).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-                <input className="field" aria-label="The address" placeholder={stop.kind === "email" ? "name@agent.co.uk" : stop.kind === "domain" ? "agent.co.uk" : "The address, with its postcode"} value={stop.value} onChange={(e) => setStop({ ...stop, value: e.target.value.slice(0, 600) })} />
-              </div>
-              <input className="field" style={{ marginTop: 10 }} aria-label="Why" placeholder="Why (for example: they asked not to be contacted)" value={stop.reason} onChange={(e) => setStop({ ...stop, reason: e.target.value.slice(0, 500) })} />
-              <div className="row" style={{ marginTop: 14 }}><button type="button" className="pill" disabled={busy || !stop.value.trim() || !stop.reason.trim()} onClick={addStop}>Add to the list</button></div>
-              {note("dnc")}
-            </div>
-
-            <div className="card" style={{ marginTop: 12 }}>
-              <p className="label">Stop everything</p>
-              {view.stopped
-                ? <p style={{ marginTop: 6, fontSize: 14 }}><b>Everything is stopped.</b> Nothing is being sent or posted, by hand or without asking. {canEdit ? "Only we can start things again: tell us when you want that." : "Nothing that was stopped will go by itself when you start things again."}</p>
-                : <p style={{ marginTop: 6, fontSize: 14 }}>Stops every email and letter at once, whatever is switched on above. You or we can press it. Only we can start things again.</p>}
-              <div className="row" style={{ marginTop: 12 }}>
-                {!view.stopped && <button type="button" className="pill" disabled={busy} onClick={() => stopAll(true)}>Stop everything now</button>}
-                {view.stopped && !canEdit && <button type="button" className="pill" disabled={busy} onClick={() => stopAll(false)}>Start again</button>}
-              </div>
-              {note("stop")}
-            </div>
-          </>
+      <article className="glass setup">
+        <div><h2 className="sub">Emails we send you</h2><p className="small" style={{ marginTop: 6 }}>To the address you sign in with. A count and a link only: never an address or a figure.</p></div>
+        {NOTICES.map(([key, title, line]) => (
+          <div className="sheethead" style={{ alignItems: "center" }} key={key}><div style={{ minWidth: 0 }}><b>{title}</b><p className="small" style={{ marginTop: 2 }}>{line}</p></div><OnOff on={s.notify[key]} label={title} disabled={busy || !canEdit} set={(next) => save("notify", { notify: { [key]: next } })} /></div>
+        ))}
+        {canEdit && (
+          <div className="actions" style={{ alignItems: "flex-end" }}>
+            <label style={{ maxWidth: 260 }}>Tell me after it has waited this many hours<input inputMode="numeric" value={hours} onChange={(e) => setHours(e.target.value.slice(0, 2))} /></label>
+            <button type="button" className="btn" disabled={busy || whole(hours) == null} onClick={() => save("notify", { notify: { waitingHours: whole(hours) } })}>Save</button>
+          </div>
         )}
-      </main>
-    </div>
+        {note("notify")}
+      </article>
+
+      <article className="glass setup">
+        <div><h2 className="sub">Never contact</h2><p className="small" style={{ marginTop: 6 }}>Nothing is ever sent or posted to an address on this list. Once added it stays: there is no taking one off.</p></div>
+        {list.length === 0 ? <p className="small">Nothing is on the list.</p> : <ul className="reasons" style={{ marginTop: 0 }}>{list.map((x) => <li key={`${x.kind}-${x.value}`}>{x.value} <span className="small">({(KIND_WORD[x.kind] ?? x.kind).toLowerCase()}: {x.reason})</span></li>)}</ul>}
+        <div className="fields-grid">
+          <label>Add one<select value={stop.kind} onChange={(e) => setStop({ ...stop, kind: e.target.value })}>{Object.entries(KIND_WORD).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+          <label>The address<input placeholder={stop.kind === "email" ? "name@agent.co.uk" : stop.kind === "domain" ? "agent.co.uk" : "The address, with its postcode"} value={stop.value} onChange={(e) => setStop({ ...stop, value: e.target.value.slice(0, 600) })} /></label>
+          <label>Why<input placeholder="For example: they asked not to be contacted" value={stop.reason} onChange={(e) => setStop({ ...stop, reason: e.target.value.slice(0, 500) })} /></label>
+        </div>
+        <div className="actions"><button type="button" className="btn" disabled={busy || !stop.value.trim() || !stop.reason.trim()} onClick={addStop}>Add to the list</button></div>
+        {note("dnc")}
+      </article>
+
+      <article className="glass setup">
+        <div>
+          <h2 className="sub">Stop everything</h2>
+          {view.stopped
+            ? <p style={{ marginTop: 6 }}><b>Everything is stopped.</b> Nothing is being sent or posted, by hand or without asking. {canEdit ? "Only we can start things again: tell us when you want that." : "Nothing that was stopped will go by itself when you start things again."}</p>
+            : <p className="small" style={{ marginTop: 6 }}>Stops every email and letter at once, whatever is switched on above. You or we can press it. Only we can start things again.</p>}
+        </div>
+        {(!view.stopped || !canEdit) && (
+          <div className="actions">
+            {!view.stopped && <button type="button" className="btn" disabled={busy} onClick={() => stopAll(true)}>Stop everything now</button>}
+            {view.stopped && !canEdit && <button type="button" className="btn" disabled={busy} onClick={() => stopAll(false)}>Start again</button>}
+          </div>
+        )}
+        {note("stop")}
+      </article>
+    </section>
   );
 }

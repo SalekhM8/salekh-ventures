@@ -1,301 +1,313 @@
 "use client";
 
-/* The leads: every house in the client's area, each one rated, best first. A board of how many there are for each
-   pair of ratings (tap a number to see those), the filters, and the list a page at a time. Below the filters, for
-   houses that are not for sale: preparing letters to "The Owner" for the best of what is shown, which the client is
-   shown (the count, the first three in full, the wording) before one yes covers them all.
+/* The Leads tab: the approved mock-up. On the left the filters, the list a page at a time, the Letters box and what
+   the two ratings mean; on the right the sheet of whichever house is chosen. Choosing a row loads it into the panel
+   without leaving the page; on a narrow screen the two stack and the page scrolls to the sheet.
+
+   The list is the runner's own, in its own order (best first), fifty at a time. "For sale" and "Auction" are told
+   apart here, from the kind of price each house for sale carries, because the runner files both as for sale.
 
    Read from, and done through, the site's own proxy. Nothing here can send anything by itself. */
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { api, cap, count, gbp, Ratings, statusLine, why, type LeadCounts, type LeadRow, type Role } from "./common";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { BatchPanel } from "./Cards";
+import { api, cap, count, dayOf, gbp, isId, kindOf, plural, Seg, standing, why, type Batch, type BatchLine, type House, type LeadCounts, type LeadRow, type Role } from "./common";
+import { HouseSheet } from "./LeadSheet";
 
-interface Filter { market: "" | "on" | "off"; sell: string; profit: string; cell: { sell: number; profit: number } | null; council: string; next: string; q: string; decided: string; list: "on" | "off" }
-const EMPTY: Filter = { market: "", sell: "", profit: "", cell: null, council: "", next: "", q: "", decided: "", list: "on" };
+type Kind = "all" | "sale" | "auc" | "off";
+/** The leads; the short list (houses with a full costed sheet); or the leads no longer on the list. */
+type View = "leads" | "short" | "gone";
+interface Filter { kind: Kind; sell: string; profit: string; council: string; q: string; view: View }
+const EMPTY: Filter = { kind: "all", sell: "", profit: "", council: "", q: "", view: "leads" };
 interface Page { leads: LeadRow[]; total: number; page: number; per: number; pages: number }
+interface Shown { rows: RowView[]; total: number; pages: number; page: number }
+interface RowView { id: string; address: string; kind: ["g" | "w" | "q", string]; about: string; line: string; sell: number | null; profit: number | null }
+const PER = 50;
+const KINDS = [["all", "All"], ["sale", "For sale"], ["auc", "Auction"], ["off", "Off market"]] as const;
+const TYPE: Record<string, string> = { T: "Terraced", S: "Semi-detached", D: "Detached" };
+/** What the proxy passes on as a search: letters, digits and a little punctuation. */
+const clean = (q: string) => q.replace(/[^\p{L}\p{N} .,'&()/-]+/gu, " ").trim().slice(0, 80);
 
-/** The filter as the runner takes it. A cell of the board is exact ratings; the two choosers are "at least". */
-function asQuery(f: Filter): Record<string, string> {
+/** The filter as the runner takes it, without the market (which is decided by the chosen kind). */
+function base(f: Filter): Record<string, string> {
   const q: Record<string, string> = {};
-  if (f.market) q.market = f.market;
-  if (f.cell) { q.sell_is = String(f.cell.sell); q.profit_is = String(f.cell.profit); }
-  else { if (f.sell) q.sell = f.sell; if (f.profit) q.profit = f.profit; }
+  if (f.sell) q.sell = f.sell;
+  if (f.profit) q.profit = f.profit;
   if (f.council) q.council = f.council;
-  if (f.next) q.next = f.next;
-  if (f.q.trim()) q.q = f.q.trim();
-  if (f.decided) q.decided = f.decided;
-  if (f.list === "off") q.list = "off";
+  if (clean(f.q)) q.q = clean(f.q);
+  if (f.view === "gone") q.list = "off";
   return q;
 }
 
-const AT_LEAST: [string, string][] = [["", "Any"], ["5", "5 of 5"], ["4", "4 or more"], ["3", "3 or more"], ["2", "2 or more"]];
-const DECIDED: [string, string][] = [["", "Any"], ["undecided", "Not decided yet"], ["interested", "Interested"], ["pass", "Passed"]];
-
-/** How many leads there are for each pair of ratings, for sale and not. A number is a button: it shows those leads. */
-function Board({ counts, filter, pick }: { counts: LeadCounts; filter: Filter; pick: (market: "on" | "off", cell: { sell: number; profit: number } | null) => void }) {
-  const profits = [5, 4, 3, 2, 1].filter((p) => counts.cells.some((c) => c.profit === p));
-  const groups: ["on" | "off", string][] = [["on", "For sale"], ["off", "Not for sale"]];
-  return (
-    <div className="card" style={{ marginTop: 16 }}>
-      <p className="label">Your leads by rating</p>
-      <p className="small" style={{ marginTop: 4 }}>Each row is a likely-to-sell rating and each column a profit rating, out of 5. Press a number to see those leads.</p>
-      <div className="two">
-        {groups.filter(([m]) => counts.markets[m] > 0).map(([m, label]) => {
-          const cells = counts.cells.filter((c) => c.market === m);
-          const sells = [5, 4, 3, 2, 1].filter((s) => cells.some((c) => c.sell === s));
-          return (
-            <div key={m}>
-              <button type="button" className="link" onClick={() => pick(m, null)}>{label}: {count(counts.markets[m])}</button>
-              <table style={{ marginTop: 6 }}>
-                <tbody>
-                  <tr><td className="small">Likely to sell</td>{profits.map((p, i) => <td key={p} className="r small" style={{ paddingLeft: 8 }}>{i === 0 ? `Profit ${p}` : p}</td>)}</tr>
-                  {sells.map((s) => (
-                    <tr key={s}>
-                      <td><b>{s}</b> <span className="small">of 5</span></td>
-                      {profits.map((p) => {
-                        const n = cells.find((c) => c.sell === s && c.profit === p)?.n ?? 0;
-                        const on = filter.market === m && filter.cell?.sell === s && filter.cell?.profit === p;
-                        return <td key={p} className="r" style={{ paddingLeft: 8 }}>{n > 0 ? <button type="button" className="link" aria-pressed={on} aria-label={`${label}, likely to sell ${s}, profit ${p}: ${count(n)} leads`} style={{ fontWeight: on ? 700 : 400 }} onClick={() => pick(m, { sell: s, profit: p })}>{count(n)}</button> : <span className="small">0</span>}</td>;
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function LeadCard({ l, open }: { l: LeadRow; open: () => void }) {
-  const [tone, line] = statusLine(l.open, l.decision);
-  const meta = [l.market === "on" ? "For sale" : "Not for sale", l.type, l.floorArea ? `${l.floorArea} m²` : null].filter(Boolean).join(" · ");
-  return (
-    <li className="card">
-      <div className="head">
-        <div style={{ minWidth: 0 }}>
-          <div className="addr">{l.address}, {l.postcode}</div>
-          <div className="small" style={{ marginTop: 4 }}>{meta}</div>
-        </div>
-        {l.price !== null && <div style={{ textAlign: "right" }}><div className="price">{gbp(l.price)}</div><div className="small">{l.priceKind ?? "asking"}</div></div>}
-      </div>
-      <Ratings sell={l.sellRating} profit={l.profitRating} />
-      <p className="small" style={{ marginTop: 10, color: "var(--muted)" }}>{l.onList ? (l.next === "None" ? "No next step suggested" : `Next: ${l.next.toLowerCase()}`) : "No longer on your list"}{l.hasSheet ? " · has a full costed sheet" : ""}</p>
-      <div className="head" style={{ marginTop: 12, alignItems: "center" }}>
-        <span className={`state ${tone}`}>{line}</span>
-        <button type="button" className="pill s" onClick={open}>Open</button>
-      </div>
-    </li>
-  );
-}
-
-// ---- letters prepared together ----
-
-interface BatchLetter { id: string; propertyId: string; status: string; recipient: string[]; body: string; payloadHash: string | null }
-interface Batch {
-  id: string; asked: number; prepared: number; stopped: string | null; count: number; first: BatchLetter[];
-  template: { body: string; closing: string; smallPrint: string; privacySupplied: boolean }; shownHash: string;
-  standing: { waiting: number; approved: number; approvedNotSent: number; posted: number; failed: number; setAside: number; held: number };
-  decidedAt: string | null; mode: "dry_run" | "live";
-}
-interface BatchResult { yes: number; posted: number; approvedNotSent: number; waiting: number; waitingFor: Record<string, number>; refused: number; refusedFor: Record<string, number>; note: string | null }
-const letters = (n: number) => `${count(n)} ${n === 1 ? "letter" : "letters"}`;
-
-/** What one press of the yes did, in plain words. */
-function outcome(r: BatchResult): string[] {
-  const lines = [`Your yes was recorded on ${letters(r.yes)}.`];
-  if (r.posted > 0) lines.push(`${cap(letters(r.posted))} ${r.posted === 1 ? "was" : "were"} posted.`);
-  if (r.note) lines.push(r.note);
-  for (const [reason, n] of Object.entries(r.waitingFor)) lines.push(`${cap(letters(n))} ${n === 1 ? "waits" : "wait"} with your yes: ${reason === "cap_exceeded" ? "today's limit for letters has been reached. Press the button again tomorrow, and those still within a day of being prepared will go" : why(reason)}`);
-  for (const [reason, n] of Object.entries(r.refusedFor)) lines.push(`${cap(letters(n))} could not be approved: ${why(reason)}`);
-  return lines;
-}
-
-/** A batch as the client must see it before saying yes: how many, the first three exactly as they would be printed, and the wording. */
-function BatchCard({ batch, role, open, changed, close }: { batch: Batch; role: Role; open: (id: string) => void; changed: (b: Batch) => void; close: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState<string[]>([]);
-  const dry = batch.mode === "dry_run";
-  const s = batch.standing;
-  const decide = async (decision: "send" | "dont_send") => {
-    setBusy(true); setSaid([]);
-    const r = await api<{ result: BatchResult; batch: Batch }>("POST", `letter-batches/${batch.id}/decision`, { decision, ...(decision === "send" ? { shownHash: batch.shownHash } : {}) });
-    setBusy(false);
-    if (!r.ok) {
-      setSaid([why(r.body.reason)]);
-      // What was shown is no longer what the letters are: show them again as they now stand.
-      const again = await api<{ batch: Batch }>("GET", `letter-batches/${batch.id}`);
-      if (again.ok) changed(again.body.batch);
-      return;
-    }
-    setSaid(decision === "send" ? outcome(r.body.result) : ["These letters were set aside. Nothing was posted."]);
-    changed(r.body.batch);
+function leadRow(l: LeadRow): RowView {
+  const state = standing(l.open, l.decision);
+  const price = l.price !== null ? `${l.priceKind === "auction guide" ? "Guide" : "Asking"} ${gbp(l.price)}` : null;
+  const next = l.next !== "None" ? `Next: ${l.next.toLowerCase()}` : null;
+  return {
+    id: l.id, address: `${l.address}, ${l.postcode}`, kind: kindOf(l.market, l.priceKind), about: [l.type ? cap(l.type) : null, l.floorArea ? `${Math.round(l.floorArea)} m²` : null].filter(Boolean).join(" · "),
+    line: !l.onList ? [price, "No longer on your list"].filter(Boolean).join(" · ") : [price, state ?? (price ? null : next)].filter(Boolean).join(" · ") || "Not valued yet",
+    sell: l.sellRating, profit: l.profitRating,
   };
-  const standing = [
-    s.waiting > 0 ? `${count(s.waiting)} waiting for your yes` : "", s.approved > 0 ? `${count(s.approved)} approved and not posted yet` : "", s.approvedNotSent > 0 ? `${count(s.approvedNotSent)} approved in dry run, not posted` : "",
-    s.posted > 0 ? `${count(s.posted)} posted` : "", s.failed > 0 ? `${count(s.failed)} failed to post` : "", s.setAside > 0 ? `${count(s.setAside)} set aside` : "", s.held > 0 ? `${count(s.held)} that cannot wait for a yes just now` : "",
-  ].filter(Boolean).join(" · ");
-  return (
-    <div className="card" style={{ marginTop: 12 }}>
-      <div className="head" style={{ alignItems: "center" }}><p className="label">Letters prepared together</p><button type="button" className="link" onClick={close}>Close</button></div>
-      <h2 style={{ marginTop: 6 }}>{batch.count > 0 ? `${cap(letters(batch.count))} to The Owner, ready for your yes.` : `${cap(letters(batch.prepared))} prepared.`}</h2>
-      {standing && <p className="small" style={{ marginTop: 6 }}>{cap(standing)}.</p>}
-      {batch.prepared < batch.asked && <p className="small" style={{ marginTop: 6 }}>{batch.stopped ? `Preparing stopped after ${letters(batch.prepared)}: ${why(batch.stopped)}` : `You asked for ${count(batch.asked)}. ${cap(letters(batch.prepared))} matched.`}</p>}
-      {batch.count > 0 && (
-        <>
-          {dry && <p className="note" style={{ marginTop: 12 }}><b>Dry run.</b> Nothing will be posted. If you say yes, your yes is recorded on each letter and that is all.</p>}
-          {!batch.template.privacySupplied && <p className="small" style={{ marginTop: 10 }}>The privacy wording has not been supplied. These letters carry a placeholder in its place and cannot be posted for real until the wording is agreed.</p>}
-          <p className="label sec">{batch.first.length === 1 ? "The letter, exactly as it would be printed" : `The first ${batch.first.length}, exactly as they would be printed`}</p>
-          {batch.first.map((l) => (
-            <div key={l.id} className="panel" style={{ marginTop: 8 }}>
-              <p style={{ fontSize: 14, whiteSpace: "pre-wrap" }}>{l.recipient.join("\n")}</p>
-              <p style={{ marginTop: 12, fontSize: 14, whiteSpace: "pre-wrap" }}>{l.body}</p>
-              <p className="small" style={{ marginTop: 12, color: "var(--muted)" }}>{batch.template.smallPrint}</p>
-              <p className="small" style={{ marginTop: 10 }}><a className="link" href={`/api/house/v1/property/letters/${l.id}/pdf`} target="_blank" rel="noreferrer">See it as it would be printed</a> · <button type="button" className="link" onClick={() => open(l.propertyId)}>Open this lead</button></p>
-            </div>
-          ))}
-          {batch.count > batch.first.length && <p className="small" style={{ marginTop: 8 }}>The other {count(batch.count - batch.first.length)} are the same letter, each to The Owner at its own house&apos;s address. Each can be read on its own lead.</p>}
-          <p className="label sec">The wording they were all made from</p>
-          <p style={{ marginTop: 6, fontSize: 14, whiteSpace: "pre-wrap" }}>{batch.template.body}</p>
-          <div className="locked"><p className="small">Added to every letter and not yours to change here:</p><p style={{ marginTop: 6, whiteSpace: "pre-wrap" }}>{batch.template.closing}</p></div>
-          <div className="row" style={{ marginTop: 14 }}>
-            {role === "client" && <button type="button" className="pill k" disabled={busy} onClick={() => decide("send")}>{dry ? `Yes to these ${letters(batch.count)}` : `Yes, post these ${letters(batch.count)}`}</button>}
-            {role === "client" && <button type="button" className="pill" disabled={busy} onClick={() => decide("dont_send")}>Don&apos;t post these</button>}
-          </div>
-          <p className="small" style={{ marginTop: 10 }}>{role === "client" ? "One yes covers every letter here, and is recorded against each one. No more go in a day than your daily limit for letters; the rest wait." : "Only the client can say yes to these."}</p>
-        </>
-      )}
-      {said.map((line) => <p key={line} role="status" className="state" style={{ marginTop: 10 }}>{line}</p>)}
-    </div>
-  );
+}
+function houseRow(h: House): RowView {
+  const play = h.sheet.plays.find((p) => p.name === h.sheet.best) ?? h.sheet.plays[0];
+  const state = standing(h.open, h.decision?.decision ?? null);
+  return {
+    id: h.id, address: `${h.address}, ${h.postcode}`, kind: kindOf(h.market, h.priceKind), about: [TYPE[h.sheet.type] ?? h.sheet.type, h.sheet.fa ? `${Math.round(h.sheet.fa)} m²` : null].filter(Boolean).join(" · "),
+    line: [`${h.market === "on" ? "Asking" : "Worth"} ${gbp(h.price)}`, play ? `most to pay ${gbp(play.max_price)}` : null, state].filter(Boolean).join(" · "),
+    sell: h.sheet.sell_rating ?? null, profit: h.sheet.profit_rating ?? null,
+  };
 }
 
-function LetterBatches({ role, filter, open, changed, initialBatch }: { role: Role; filter: Filter; open: (id: string) => void; changed: () => void; initialBatch: string | null }) {
+/** What the two ratings mean: the list's own note when it carries one, and otherwise the standing key. */
+const SELL_KEY: [string, number][] = [
+  ["For sale now.", 5], ["A sale certificate lodged in the last 12 months and no sale registered since.", 4],
+  ["A sale that fell through one to three years ago, an estate notice, or several strong signs together.", 3], ["An older failed sale, or in the top 1% of its council on the selling signs.", 2], ["No sign.", 1],
+];
+const PROFIT_KEY: [string, number][] = [
+  ["Photos read, house number confirmed, three or more sales on its own street, and it clears your return even if the works run a level heavier.", 5],
+  ["Photos read and it clears your return. Or, not for sale, a recent certificate showing a run-down house.", 4], ["It works on the numbers in our tests, but nobody has looked inside yet.", 3],
+  ["Fits your brief. Nothing more is known.", 2], ["The evidence is against it.", 1],
+];
+const Key = ({ rows }: { rows: [string, number][] }) => <table className="key"><tbody>{rows.map(([text, n]) => <tr key={n}><td>{text}</td><td>{n}</td></tr>)}</tbody></table>;
+
+/**
+ * `house` / `openHouse`: the house in the panel, and choosing another. `batchId` / `openBatch`: letters prepared together,
+ * which take the panel while they are read. `turn`: goes up when something elsewhere changed what the list shows.
+ * `active`: whether this tab is the one on screen (the list is kept while another is).
+ */
+export function Leads({ role, counts, houses, ratingsNote, dryRun, active, turn, house, openHouse, batchId, openBatch, changed, startOnShortList = false }: {
+  role: Role; counts: LeadCounts | null; houses: House[]; ratingsNote: string | null; dryRun: boolean; active: boolean; turn: number;
+  house: string | null; openHouse: (id: string | null, byHand: boolean) => void; batchId: string | null; openBatch: (id: string | null) => void; changed: () => void; startOnShortList?: boolean;
+}) {
+  const leads = counts ? counts.total + counts.offList : 0;
+  const [filter, setFilter] = useState<Filter>({ ...EMPTY, view: startOnShortList ? "short" : "leads" });
+  const [typed, setTyped] = useState("");
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<Shown | null>(null);
+  const [problem, setProblem] = useState("");
+  const [ready, setReady] = useState<number | null>(null);
   const [n, setN] = useState("20");
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState("");
   const [batch, setBatch] = useState<Batch | null>(null);
-  const [earlier, setEarlier] = useState<{ id: string; count: number; prepared: number; createdAt: string }[]>([]);
-  const fetchEarlier = useCallback(() => api<{ batches: { id: string; count: number; prepared: number; createdAt: string }[] }>("GET", "letter-batches"), []);
+  const [earlier, setEarlier] = useState<BatchLine[]>([]);
+  // Every house for sale that matches, kept while the filters stand: "For sale" and "Auction" are both cut from it.
+  const forSale = useRef<{ key: string; rows: LeadRow[] } | null>(null);
+  // With no leads at all the room has its short list and nothing else.
+  const view: View = counts !== null && leads === 0 && houses.length > 0 ? "short" : filter.view;
+  const query = JSON.stringify([base({ ...filter, view }), filter.kind, view, page, turn]);
+
+  const fetchRows = useCallback(async (f: Filter, at: number, stamp: number): Promise<Shown | null> => {
+    const q = base(f);
+    if (f.kind === "sale" || f.kind === "auc") {
+      const key = JSON.stringify([q, stamp]);
+      if (forSale.current?.key !== key) {
+        const all: LeadRow[] = [];
+        for (let p = 1; p <= 100; p += 1) {
+          const r = await api<Page>("GET", `leads?${new URLSearchParams({ ...q, market: "on", per: "200", page: String(p) })}`);
+          if (!r.ok) return null;
+          all.push(...r.body.leads);
+          if (p >= r.body.pages) break;
+        }
+        forSale.current = { key, rows: all };
+      }
+      const mine = forSale.current.rows.filter((l) => (l.priceKind === "auction guide") === (f.kind === "auc"));
+      return { rows: mine.slice((at - 1) * PER, at * PER).map(leadRow), total: mine.length, pages: Math.max(1, Math.ceil(mine.length / PER)), page: at };
+    }
+    const r = await api<Page>("GET", `leads?${new URLSearchParams({ ...q, ...(f.kind === "off" ? { market: "off" } : {}), ...(at > 1 ? { page: String(at) } : {}) })}`);
+    return r.ok ? { rows: r.body.leads.map(leadRow), total: r.body.total, pages: r.body.pages, page: r.body.page } : null;
+  }, []);
+
+  useEffect(() => {
+    if (view === "short") return;
+    let live = true;
+    void fetchRows({ ...filter, view }, page, turn).then((r) => {
+      if (!live) return;
+      if (r) { setData(r); setProblem(""); } else setProblem("Your leads could not be loaded just now. Try again in a moment.");
+    });
+    return () => { live = false; };
+    // `query` stands for the filter, the page and the turn.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, fetchRows]);
+
+  // How many houses in this view are ready for a letter: not for sale, on the list, and a letter is the next step for them.
+  const lettersFor = view === "leads" && (filter.kind === "all" || filter.kind === "off");
+  const readyQuery = lettersFor ? new URLSearchParams({ ...base(filter), market: "off", next: "Send a letter", per: "1" }).toString() : "";
+  useEffect(() => {
+    if (!readyQuery) return;
+    let live = true;
+    void api<Page>("GET", `leads?${readyQuery}`).then((r) => { if (live) setReady(r.ok ? r.body.total : null); });
+    return () => { live = false; };
+  }, [readyQuery, turn]);
+  const fetchEarlier = useCallback(() => api<{ batches: BatchLine[] }>("GET", "letter-batches"), []);
   useEffect(() => {
     let live = true;
     void fetchEarlier().then((r) => { if (live && r.ok) setEarlier(r.body.batches); });
-    // A batch that was linked to is opened straight away, to be read.
-    if (initialBatch) void api<{ batch: Batch }>("GET", `letter-batches/${initialBatch}`).then((r) => { if (live && r.ok) setBatch(r.body.batch); });
     return () => { live = false; };
-  }, [fetchEarlier, initialBatch]);
-  const show = async (id: string) => {
+  }, [fetchEarlier, turn]);
+  // Letters prepared together that were linked to, or opened from another tab, are fetched and shown in the panel.
+  useEffect(() => {
+    if (!batchId || batch?.id === batchId) return;
+    let live = true;
+    void api<{ batch: Batch }>("GET", `letter-batches/${batchId}`).then((r) => { if (live && r.ok) setBatch(r.body.batch); });
+    return () => { live = false; };
+  }, [batchId, batch?.id]);
+
+  // The short list is small and already here: it is filtered on the spot.
+  const short: Shown | null = view !== "short" ? null : (() => {
+    const q = typed.trim().toLowerCase();
+    const mine = houses.filter((h) => (filter.kind === "all" || (filter.kind === "sale" && h.market === "on") || (filter.kind === "off" && h.market === "off"))
+      && (!filter.sell || (h.sheet.sell_rating ?? 0) >= Number(filter.sell)) && (!filter.profit || (h.sheet.profit_rating ?? 0) >= Number(filter.profit))
+      && (!q || `${h.address}, ${h.postcode}`.toLowerCase().includes(q)));
+    return { rows: mine.slice((page - 1) * PER, page * PER).map(houseRow), total: mine.length, pages: Math.max(1, Math.ceil(mine.length / PER)), page };
+  })();
+  const shown = view === "short" ? short : data;
+
+  // Nothing chosen yet: the first house of the list is put in the panel, as the mock-up opens.
+  const first = shown?.rows[0]?.id ?? null;
+  useEffect(() => {
+    if (first && !house && !batchId) openHouse(first, false);
+  }, [first, house, batchId, openHouse]);
+
+  // A house or letters that were linked to: on a narrow screen the page goes to them, as it does when a row is chosen.
+  const linked = useRef(house !== null || batchId !== null);
+  const there = shown !== null && (batchId ? batch !== null : true);
+  useEffect(() => {
+    if (!linked.current || !there || !active) return;
+    linked.current = false;
+    if (window.matchMedia("(max-width:900px)").matches) requestAnimationFrame(() => document.getElementById("card")?.scrollIntoView({ block: "start" }));
+  }, [there, active]);
+
+  const set = (change: Partial<Filter>) => { setFilter({ ...filter, view, ...change }); setPage(1); };
+  // The search waits for a pause in the typing before it asks.
+  useEffect(() => {
+    if (typed === filter.q) return;
+    const t = setTimeout(() => { setFilter((f) => ({ ...f, q: typed })); setPage(1); }, 300);
+    return () => clearTimeout(t);
+  }, [typed, filter.q]);
+  const choose = (id: string) => {
+    if (batch) { setBatch(null); openBatch(null); }
+    openHouse(id, true);
+    if (window.matchMedia("(max-width:900px)").matches) requestAnimationFrame(() => document.getElementById("card")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  };
+  const closeBatch = () => { setBatch(null); openBatch(null); void fetchEarlier().then((r) => { if (r.ok) setEarlier(r.body.batches); }); };
+  const showBatch = async (id: string) => {
     setBusy(true); setSaid("");
     const r = await api<{ batch: Batch }>("GET", `letter-batches/${id}`);
     setBusy(false);
-    if (r.ok) setBatch(r.body.batch); else setSaid(why(r.body.reason ?? "x"));
+    if (!r.ok) return setSaid(why(r.body.reason ?? "x"));
+    setBatch(r.body.batch); openBatch(id);
+    if (window.matchMedia("(max-width:900px)").matches) requestAnimationFrame(() => document.getElementById("card")?.scrollIntoView({ behavior: "smooth", block: "start" }));
   };
   const prepare = async () => {
     const asked = Number(n);
     if (!Number.isInteger(asked) || asked < 1 || asked > 200) return setSaid("Give a number of letters from 1 to 200.");
     setBusy(true); setSaid("");
-    // Letters go only to houses that are not for sale and are on the list: the runner holds to that whatever is shown, so neither is sent.
-    const rest = Object.fromEntries(Object.entries(asQuery(filter)).filter(([name]) => name !== "market" && name !== "list"));
-    const r = await api<{ batch: Batch }>("POST", "letter-batches", { n: asked, filter: rest });
+    // Letters go only to houses that are not for sale and are on the list: the runner holds to that whatever is shown.
+    const r = await api<{ batch: Batch }>("POST", "letter-batches", { n: asked, filter: { ...base({ ...filter, view: "leads" }), next: "Send a letter" } });
     setBusy(false);
-    if (!r.ok) return setSaid(r.status === 422 ? "Letters could not be prepared for that filter." : why(r.body.reason));
-    setBatch(r.body.batch);
+    if (!r.ok) return setSaid(r.status === 422 ? "Letters could not be prepared for this view." : why(r.body.reason));
+    setBatch(r.body.batch); openBatch(r.body.batch.id);
     changed();
-    const again = await fetchEarlier();
-    if (again.ok) setEarlier(again.body.batches);
+    if (window.matchMedia("(max-width:900px)").matches) requestAnimationFrame(() => document.getElementById("card")?.scrollIntoView({ behavior: "smooth", block: "start" }));
   };
+
+  const from = shown && shown.total > 0 ? (shown.page - 1) * PER + 1 : 0;
+  const to = shown ? Math.min(shown.total, shown.page * PER) : 0;
+  const range = shown && shown.total > 0 ? (shown.total > PER ? `Showing ${count(from)} to ${count(to)}.` : "") : "";
+  const tally = !shown ? "" : shown.total === 0 ? ""
+    : view === "short" ? `${plural(shown.total, "house")} with a full costed sheet. ${range}`
+    : view === "gone" ? `${plural(shown.total, "house")} no longer on your list. ${range}`
+    : clean(filter.q) ? `${count(shown.total)} found. ${range}`
+    : `${plural(shown.total, "house")} here, best first. ${range}`;
   const waiting = earlier.filter((b) => b.count > 0 && b.id !== batch?.id);
-  return (
-    <>
-      <div className="card" style={{ marginTop: 16 }}>
-        <p className="label">Letters to owners</p>
-        <p style={{ marginTop: 6, fontSize: 14 }}>Prepare a letter to The Owner for the best-rated leads shown here that are not for sale, that you have not passed on and that have not had a letter. You are shown how many, the first three in full and the wording before anything is approved.</p>
-        <label className="flabel" htmlFor="batch-n">How many letters (200 at most)</label>
-        <div className="row" style={{ alignItems: "center" }}>
-          <input id="batch-n" className="field" style={{ maxWidth: 120 }} inputMode="numeric" value={n} onChange={(e) => setN(e.target.value.replace(/\D/g, "").slice(0, 3))} />
-          <button type="button" className="pill s k" disabled={busy || !n} onClick={prepare}>{busy ? "Working…" : "Prepare letters"}</button>
-        </div>
-        {said && <p role="alert" className="state failed" style={{ marginTop: 10 }}>{said}</p>}
-        {waiting.map((b) => <p key={b.id} className="small" style={{ marginTop: 10 }}>{cap(letters(b.count))} prepared on {new Date(b.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "long" })} {b.count === 1 ? "is" : "are"} ready for your yes. <button type="button" className="link" disabled={busy} onClick={() => show(b.id)}>Read them</button></p>)}
-      </div>
-      {batch && <BatchCard batch={batch} role={role} open={open} changed={(b) => { setBatch(b); changed(); }} close={() => { setBatch(null); void fetchEarlier().then((r) => { if (r.ok) setEarlier(r.body.batches); }); }} />}
-    </>
-  );
-}
+  const r = lettersFor ? (ready ?? 0) : 0;
 
-/**
- * `open`: open one lead. `changed`: something was done that the counts or the list above may show. `afterBoard`: what
- * the room puts under the counts board (the viewings coming up). `initialBatch`: a batch of letters to open straight away.
- */
-export function Leads({ role, counts, open, changed, afterBoard = null, initialBatch = null }: { role: Role; counts: LeadCounts; open: (id: string) => void; changed: () => void; afterBoard?: ReactNode; initialBatch?: string | null }) {
-  const [filter, setFilter] = useState<Filter>(EMPTY);
-  const [typed, setTyped] = useState("");
-  const [page, setPage] = useState(1);
-  const [data, setData] = useState<Page | null>(null);
-  const [problem, setProblem] = useState("");
-  const [turn, setTurn] = useState(0);
-  const query = new URLSearchParams({ ...asQuery(filter), ...(page > 1 ? { page: String(page) } : {}) }).toString();
-  useEffect(() => {
-    let live = true;
-    void api<Page>("GET", `leads${query ? `?${query}` : ""}`).then((r) => {
-      if (!live) return;
-      if (r.ok) { setData(r.body); setProblem(""); } else setProblem("Your leads could not be loaded just now. Try again in a moment.");
-    });
-    return () => { live = false; };
-  }, [query, turn]);
-  const set = (change: Partial<Filter>) => { setFilter({ ...filter, ...change }); setPage(1); };
-  const filtered = JSON.stringify(filter) !== JSON.stringify(EMPTY);
-  const markets: ["" | "on" | "off", string, number][] = [["", "All", counts.total], ["on", "For sale", counts.markets.on], ["off", "Not for sale", counts.markets.off]];
-  const choose = (id: string, label: string, value: string, options: [string, string][], change: (v: string) => void) => (
-    <div style={{ flex: "1 1 150px", minWidth: 0 }}>
-      <label className="flabel" htmlFor={id} style={{ marginTop: 0 }}>{label}</label>
-      <select id={id} className="field" value={value} onChange={(e) => change(e.target.value)}>{options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}</select>
-    </div>
-  );
   return (
-    <>
-      <Board counts={counts} filter={filter} pick={(market, cell) => { setFilter({ ...EMPTY, market, cell }); setTyped(""); setPage(1); }} />
-      {afterBoard}
-      <div className="filters">
-        {markets.map(([id, label, n]) => <button key={id} type="button" className={`pill s${filter.list === "on" && filter.market === id ? " k" : ""}`} onClick={() => set({ market: id, list: "on" })}>{label} {count(n)}</button>)}
-        {counts.offList > 0 && <button type="button" className={`pill s${filter.list === "off" ? " k" : ""}`} onClick={() => set({ ...EMPTY, list: "off" })}>No longer on your list {count(counts.offList)}</button>}
-      </div>
-      <div className="filters">
-        {counts.next.filter((x) => x.next !== "None").map((x) => <button key={x.next} type="button" aria-pressed={filter.next === x.next} className={`pill s${filter.next === x.next ? " k" : ""}`} onClick={() => set({ next: filter.next === x.next ? "" : x.next })}>{x.next} {count(x.n)}</button>)}
-      </div>
-      <form className="row" style={{ marginTop: 14, alignItems: "flex-end" }} onSubmit={(e) => { e.preventDefault(); set({ q: typed }); }}>
-        {choose("f-sell", "Likely to sell", filter.cell ? "" : filter.sell, AT_LEAST, (v) => set({ sell: v, cell: null }))}
-        {choose("f-profit", "Profit", filter.cell ? "" : filter.profit, AT_LEAST, (v) => set({ profit: v, cell: null }))}
-        {counts.councils.length > 1 && choose("f-council", "Council", filter.council, [["", "Any"], ...counts.councils.map((c): [string, string] => [c.council, c.council])], (v) => set({ council: v }))}
-        {choose("f-decided", "Your decision", filter.decided, DECIDED, (v) => set({ decided: v }))}
-        <div style={{ flex: "2 1 220px", minWidth: 0 }}>
-          <label className="flabel" htmlFor="f-q" style={{ marginTop: 0 }}>Street or postcode</label>
-          <div className="row" style={{ flexWrap: "nowrap" }}>
-            <input id="f-q" className="field" value={typed} onChange={(e) => setTyped(e.target.value.slice(0, 80))} />
-            <button type="submit" className="pill s" style={{ minHeight: 44 }}>Search</button>
+    <section className="two" hidden={!active}>
+      <div className="side">
+        <div className="filters">
+          <Seg items={KINDS} value={filter.kind} onChange={(kind) => set({ kind })} label="Which houses" watch={active} />
+          <div className="pair">
+            <select aria-label="Likely to sell" value={filter.sell} onChange={(e) => set({ sell: e.target.value })}><option value="">Likely to sell: any</option><option value="5">5 only</option><option value="4">4 and up</option><option value="3">3 and up</option></select>
+            <select aria-label="Profit" value={filter.profit} onChange={(e) => set({ profit: e.target.value })}><option value="">Profit: any</option><option value="4">4 and up</option><option value="3">3 and up</option><option value="2">2 and up</option></select>
           </div>
+          {counts && counts.councils.length > 1 && view !== "short" && (
+            <select aria-label="Council" value={filter.council} onChange={(e) => set({ council: e.target.value })}><option value="">All councils</option>{counts.councils.map((c) => <option key={c.council} value={c.council}>{c.council}</option>)}</select>
+          )}
+          <form style={{ width: "100%" }} onSubmit={(e) => { e.preventDefault(); set({ q: typed }); }}>
+            <input type="search" autoComplete="off" placeholder="Find a street or postcode" aria-label="Find a street or postcode" value={typed} onChange={(e) => setTyped(e.target.value.slice(0, 80))} />
+          </form>
         </div>
-      </form>
-      {filter.cell && <p className="small" style={{ marginTop: 10 }}>Showing likely to sell {filter.cell.sell} of 5 and profit {filter.cell.profit} of 5 exactly.</p>}
-      {filtered && <p style={{ marginTop: 8 }}><button type="button" className="link" onClick={() => { setFilter(EMPTY); setTyped(""); setPage(1); }}>Clear the filters</button></p>}
-
-      {filter.market !== "on" && filter.list === "on" && counts.markets.off > 0 && <LetterBatches role={role} filter={filter} open={open} changed={() => { setTurn((t) => t + 1); changed(); }} initialBatch={initialBatch} />}
-
-      {problem ? <p className="lede" role="alert">{problem}</p> : !data ? <p className="small" style={{ marginTop: 18 }}>Loading your leads…</p> : (
-        <>
-          <p className="label" style={{ marginTop: 22 }}>{data.total === 0 ? "No leads match" : `${count(data.total)} ${data.total === 1 ? "lead" : "leads"}, best first`}</p>
-          <ul className="grid c2" style={{ marginTop: 8 }}>{data.leads.map((l) => <LeadCard key={l.id} l={l} open={() => open(l.id)} />)}</ul>
-          {data.pages > 1 && (
-            <div className="row" style={{ marginTop: 18, alignItems: "center" }}>
-              <button type="button" className="pill s" disabled={data.page <= 1} onClick={() => setPage(data.page - 1)}>Previous</button>
-              <button type="button" className="pill s" disabled={data.page >= data.pages} onClick={() => setPage(data.page + 1)}>Next</button>
-              <span className="small">Page {count(data.page)} of {count(data.pages)}</span>
+        <div className="glass" style={{ padding: 10 }}>
+          <div className="list" role="list">
+            {problem && view !== "short" ? <p className="small" role="alert" style={{ padding: 8 }}>{problem}</p>
+              : !shown ? <p className="small" style={{ padding: 8 }}>Loading your leads…</p>
+              : shown.rows.length === 0 ? <p className="small" style={{ padding: 8 }}>No houses match.</p>
+              : shown.rows.map((x) => (
+                <button key={x.id} type="button" className="row" role="listitem" aria-current={!batch && house === x.id} onClick={() => choose(x.id)}>
+                  <span style={{ minWidth: 0 }}>
+                    <span className="addr">{x.address}</span>
+                    <span className="meta one"><span className={`pill ${x.kind[0]}`}>{x.kind[1]}</span>{x.about}</span>
+                    <span className="meta">{x.line}</span>
+                  </span>
+                  {(x.sell !== null || x.profit !== null) && (
+                    <span className="rate">
+                      {x.sell !== null && <span><b className="score">{x.sell}</b><i>Sell</i></span>}
+                      {x.profit !== null && <span><b className="score">{x.profit}</b><i>Profit</i></span>}
+                    </span>
+                  )}
+                </button>
+              ))}
+          </div>
+          {tally && <p className="small" style={{ margin: "10px 8px 4px" }}>{tally}</p>}
+          {shown && shown.pages > 1 && (
+            <div className="actions" style={{ margin: "8px 8px 6px", gap: 18 }}>
+              <button type="button" className="linkbtn" disabled={shown.page <= 1} onClick={() => setPage(shown.page - 1)}>Previous</button>
+              <button type="button" className="linkbtn" disabled={shown.page >= shown.pages} onClick={() => setPage(shown.page + 1)}>Next</button>
             </div>
           )}
-        </>
-      )}
-    </>
+          {view !== "leads" && leads > 0 && <p style={{ margin: "8px 8px 6px" }}><button type="button" className="linkbtn" onClick={() => { setFilter(EMPTY); setTyped(""); setPage(1); }}>Back to all your leads</button></p>}
+        </div>
+
+        {view === "leads" && counts && counts.markets.off > 0 && (
+          <div className="glass" style={{ padding: "20px 22px", display: "grid", gap: 12 }}>
+            <h3>Letters</h3>
+            <p>{r > 0 ? <><b>{count(r)}</b> {r === 1 ? "house" : "houses"} in this view {r === 1 ? "is" : "are"} ready for a letter.</> : "No house in this view is waiting for a letter."}</p>
+            <div className="actions" style={{ flexWrap: "nowrap" }}>
+              <input aria-label="How many letters to prepare" inputMode="numeric" style={{ width: 64, flex: "0 0 64px" }} value={n} disabled={r === 0} onChange={(e) => setN(e.target.value.replace(/\D/g, "").slice(0, 3))} />
+              <button type="button" className="btn primary" style={{ paddingInline: 14, whiteSpace: "nowrap" }} disabled={busy || r === 0 || !n} onClick={prepare}>{busy ? "Preparing…" : "Prepare letters for this view"}</button>
+            </div>
+            <p className="small">Each letter goes to The Owner. You read them and say yes before any is posted. Up to 200 at a time, best first.</p>
+            {said && <p role="alert"><b>{said}</b></p>}
+            {waiting.map((b) => <p key={b.id} className="small">{cap(plural(b.count, "letter"))} prepared on {dayOf(b.createdAt)} {b.count === 1 ? "is" : "are"} ready for your yes. <button type="button" className="linkbtn" style={{ fontSize: "inherit" }} disabled={busy} onClick={() => showBatch(b.id)}>Read them</button></p>)}
+          </div>
+        )}
+
+        {view === "leads" && (houses.length > 0 || (counts?.offList ?? 0) > 0) && (
+          <div className="glass" style={{ padding: "20px 22px", display: "grid", gap: 10 }}>
+            {houses.length > 0 && <><h3>Short list</h3><p>{plural(houses.length, "house")} {houses.length === 1 ? "has" : "have"} a full costed sheet. <button type="button" className="linkbtn" style={{ fontSize: "inherit" }} onClick={() => { setFilter({ ...EMPTY, view: "short" }); setTyped(""); setPage(1); }}>Show them</button></p></>}
+            {(counts?.offList ?? 0) > 0 && <><h3 style={houses.length > 0 ? { marginTop: 6 } : undefined}>No longer on your list</h3><p>{plural(counts?.offList ?? 0, "house")} you were shown before. <button type="button" className="linkbtn" style={{ fontSize: "inherit" }} onClick={() => { setFilter({ ...EMPTY, view: "gone" }); setTyped(""); setPage(1); }}>Show them</button></p></>}
+          </div>
+        )}
+
+        <details className="glass" style={{ padding: "16px 22px" }}>
+          <summary>What the two ratings mean</summary>
+          {ratingsNote ? <p className="small" style={{ marginTop: 14 }}>{ratingsNote}</p> : (
+            <>
+              <h3 style={{ marginTop: 14 }}>Likely to sell</h3>
+              <Key rows={SELL_KEY} />
+              <h3 style={{ marginTop: 14 }}>Profit, to refurbish and sell</h3>
+              <Key rows={PROFIT_KEY} />
+            </>
+          )}
+        </details>
+      </div>
+
+      {batch ? <BatchPanel batch={batch} role={role} open={(id) => { closeBatch(); openHouse(id, true); }} changed={(b) => { setBatch(b); changed(); }} close={closeBatch} />
+        : isId(house) ? <HouseSheet key={house} id={house} role={role} dryRun={dryRun} changed={changed} />
+        : <article className="glass sheet" id="card" aria-live="polite"><p className="small">Choose a house on the left.</p></article>}
+    </section>
   );
 }

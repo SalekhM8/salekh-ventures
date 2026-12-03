@@ -1,8 +1,7 @@
 "use client";
 
-/* The owner's own strip above a client's Property room: move between tenants, and load a list of houses.
-   NOT IN THE SIGNED-OFF DESIGNS: a plain working strip in the same style, so the room can be run from day one.
-   The client never sees it. */
+/* The owner's own panel above a client's Property room: move between tenants, see who has asked to sign in, and load
+   a list of houses. In the room's own look. The client never sees it. */
 
 import { useRef, useState } from "react";
 import { switchHouseTenant } from "@/app/actions/houseSignIn";
@@ -36,27 +35,31 @@ export function OwnerTools({ here, home, tenants }: { here: string; home: string
     setBusy(false);
   };
   return (
-    <div className="wrap" style={{ paddingBottom: 0 }}>
-      <div className="card">
-        <p className="label">Owner</p>
-        <div className="row" style={{ marginTop: 8, alignItems: "center" }}>
-          {here !== home && <button type="button" className="pill s" disabled={busy} onClick={() => go(home)}>Back to my house</button>}
-          {tenants.filter((t) => t !== here).map((t) => <button key={t} type="button" className="pill s" disabled={busy} onClick={() => go(t)}>Open {t}</button>)}
-          <a className="pill s" href="/house/accounts">Sign-ups</a>
+    <article className="glass need">
+      <div className="sheethead" style={{ alignItems: "center" }}>
+        <h3>Owner{here !== home ? `, viewing ${here}` : ""}</h3>
+        <div className="actions">
+          {here !== home && <button type="button" className="btn" disabled={busy} onClick={() => go(home)}>Back to my house</button>}
+          {tenants.filter((t) => t !== here).map((t) => <button key={t} type="button" className="btn" disabled={busy} onClick={() => go(t)}>Open {t}</button>)}
+          <a className="btn" href="/house/accounts">Sign-ups</a>
         </div>
-        {here === home ? <p className="small" style={{ marginTop: 10 }}>{tenants.length ? "Choose a client's room to open." : "You are not listed for any client's tenant yet (HOUSE_MEMBERS)."}</p> : (
-          <>
-            <p className="flabel">Load a list of houses into {here}</p>
-            <div className="row" style={{ alignItems: "center" }}>
-              <input ref={file} type="file" accept="application/json,.json" aria-label="The list file" />
-              <input className="field" style={{ maxWidth: 180 }} placeholder="list_v1" aria-label="Version" value={version} onChange={(e) => setVersion(e.target.value.slice(0, 60))} />
-              <button type="button" className="pill s k" disabled={busy} onClick={load}>Load the list</button>
-            </div>
-            <textarea className="field" rows={3} style={{ marginTop: 8 }} placeholder="What the ratings mean (optional, up to 1,200 characters, no line breaks; leave empty to keep what is there)" aria-label="What the ratings mean" value={note} onChange={(e) => setNote(e.target.value.replace(/\s*[\r\n]+\s*/g, " ").slice(0, 1200))} />
-          </>
-        )}
-        {said && <p role="status" className="state" style={{ marginTop: 10 }}>{said}</p>}
       </div>
-    </div>
+      {here === home ? <p className="small">{tenants.length ? "Choose a client's room to open." : "You are not listed for any client's tenant yet (HOUSE_MEMBERS)."}</p> : (
+        <details>
+          <summary>Load a list of houses into {here}</summary>
+          <div className="stack" style={{ marginTop: 14 }}>
+            <div className="fields-grid">
+              <label>The list file<input ref={file} type="file" accept="application/json,.json" /></label>
+              <label>Version<input placeholder="list_v1" value={version} onChange={(e) => setVersion(e.target.value.slice(0, 60))} /></label>
+            </div>
+            <label>What the ratings mean (optional, up to 1,200 characters; leave empty to keep what is there)
+              <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value.replace(/\s*[\r\n]+\s*/g, " ").slice(0, 1200))} />
+            </label>
+            <div className="actions"><button type="button" className="btn primary" disabled={busy} onClick={load}>Load the list</button></div>
+          </div>
+        </details>
+      )}
+      {said && <p role="status"><b>{said}</b></p>}
+    </article>
   );
 }

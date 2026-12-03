@@ -1,10 +1,11 @@
 "use client";
 
-/* The owner's list of who has asked to sign in, and the yes or no to each.
-   NOT IN THE SIGNED-OFF DESIGNS: a plain working page in the same style, so the first client can be let in.
+/* The owner's list of who has asked to sign in, and the yes or no to each. In the Property room's own look.
    Approving attaches one address to one client's tenant as one member there. Revoking takes effect at once. */
 
 import { useCallback, useEffect, useState } from "react";
+import { Bar, Head } from "./common";
+import { ROOM } from "./tabs";
 
 interface Account { id: string; email: string; name: string | null; status: string; verified: boolean; tenant: string | null; member: string | null; askedAt: string }
 
@@ -32,36 +33,33 @@ export function Accounts({ tenants }: { tenants: string[] }) {
   };
   const of = (a: Account) => form[a.id] ?? { tenant: a.tenant ?? tenants[0] ?? "", member: a.member ?? "" };
   return (
-    <div className="prop">
-      <header className="bar"><div className="brand">The White House<span>Sign-ups</span></div><div className="who"><a className="link" href="/house">Back to my house</a></div></header>
-      <main className="wrap narrow">
-        <h1>Who has asked to sign in.</h1>
-        <p className="lede">A new person can see nothing until you attach their address to a client&apos;s tenant. Who they are is the address their link went to, never the name they typed.</p>
-        {said && <p role="alert" className="state failed" style={{ marginTop: 12 }}>{said}</p>}
-        {accounts === null ? <p className="small" style={{ marginTop: 16 }}>Loading…</p> : accounts.length === 0 ? <p className="small" style={{ marginTop: 16 }}>Nobody has asked yet.</p> : (
-          <ul className="grid">
-            {accounts.map((a) => (
-              <li key={a.id} className="card">
-                <div className="head" style={{ alignItems: "center" }}>
-                  <div><div className="addr">{a.email}</div><div className="small" style={{ marginTop: 4 }}>Typed name: {a.name ?? "none"} · asked {new Date(a.askedAt).toLocaleDateString("en-GB")}</div></div>
-                  <span className={`state ${a.status === "approved" ? "done" : a.status === "pending" ? "waiting" : "idle"}`}>{a.status === "approved" ? `Approved: ${a.tenant}` : a.status === "pending" ? (a.verified ? "Waiting for you" : "Has not opened the link") : "Revoked"}</span>
+    <div className={ROOM}>
+      <div className="wrap">
+        <Bar tag="Sign-ups"><a className="linkbtn" href="/house">Back to my house</a></Bar>
+        <Head title="Who has asked to sign in.">A new person can see nothing until you attach their address to a client&apos;s tenant. Who they are is the address their link went to, never the name they typed.</Head>
+        <section className="mid" style={{ display: "grid", gap: 12 }}>
+          {said && <p role="alert"><b>{said}</b></p>}
+          {accounts === null ? <article className="glass need"><p className="small">Loading…</p></article> : accounts.length === 0 ? <article className="glass need"><p className="small">Nobody has asked yet.</p></article> : accounts.map((a) => (
+            <article key={a.id} className="glass need">
+              <div className="sheethead" style={{ alignItems: "center" }}>
+                <div style={{ minWidth: 0 }}><span className="addr">{a.email}</span><p className="small" style={{ marginTop: 3 }}>Typed name: {a.name ?? "none"} · asked {new Date(a.askedAt).toLocaleDateString("en-GB")}</p></div>
+                <span className={`pill ${a.status === "approved" ? "g" : a.status === "pending" && a.verified ? "w" : "q"}`}>{a.status === "approved" ? `Approved: ${a.tenant}` : a.status === "pending" ? (a.verified ? "Waiting for you" : "Has not opened the link") : "Revoked"}</span>
+              </div>
+              {a.status !== "approved" && (
+                <div className="fields-grid">
+                  <label>Client&apos;s tenant<input list="tenants" value={of(a).tenant} onChange={(e) => setForm({ ...form, [a.id]: { ...of(a), tenant: e.target.value } })} /></label>
+                  <label>Their member id there<input placeholder="from that runner's start-up log" value={of(a).member} onChange={(e) => setForm({ ...form, [a.id]: { ...of(a), member: e.target.value.trim() } })} /></label>
                 </div>
-                {a.status !== "approved" && (
-                  <div className="two" style={{ marginTop: 4, gap: 10 }}>
-                    <div><label className="flabel" htmlFor={`t-${a.id}`}>Client&apos;s tenant</label><input id={`t-${a.id}`} className="field" list="tenants" value={of(a).tenant} onChange={(e) => setForm({ ...form, [a.id]: { ...of(a), tenant: e.target.value } })} /></div>
-                    <div><label className="flabel" htmlFor={`m-${a.id}`}>Their member id there</label><input id={`m-${a.id}`} className="field" placeholder="from that runner's start-up log" value={of(a).member} onChange={(e) => setForm({ ...form, [a.id]: { ...of(a), member: e.target.value.trim() } })} /></div>
-                  </div>
-                )}
-                <div className="row" style={{ marginTop: 12 }}>
-                  {a.status !== "approved" && <button type="button" className="pill s k" disabled={!a.verified || !of(a).tenant || !of(a).member} onClick={() => post(`${a.id}/approve`, of(a))}>Approve</button>}
-                  {a.status !== "revoked" && <button type="button" className="pill s" onClick={() => post(`${a.id}/revoke`, {})}>Revoke</button>}
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-        <datalist id="tenants">{tenants.map((t) => <option key={t} value={t} />)}</datalist>
-      </main>
+              )}
+              <div className="actions">
+                {a.status !== "approved" && <button type="button" className="btn primary" disabled={!a.verified || !of(a).tenant || !of(a).member} onClick={() => post(`${a.id}/approve`, of(a))}>Approve</button>}
+                {a.status !== "revoked" && <button type="button" className="btn" onClick={() => post(`${a.id}/revoke`, {})}>Revoke</button>}
+              </div>
+            </article>
+          ))}
+          <datalist id="tenants">{tenants.map((t) => <option key={t} value={t} />)}</datalist>
+        </section>
+      </div>
     </div>
   );
 }

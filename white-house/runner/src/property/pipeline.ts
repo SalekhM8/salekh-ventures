@@ -34,8 +34,8 @@ export interface PipelineHouse {
   /** For a house that is for sale: "asking" or "auction guide". null: it is not for sale. */
   priceKind: string | null;
   decision: "interested" | "pass" | null;
-  /** Every email and letter for it that was not set aside, oldest first. */
-  items: { type: "email" | "letter"; kind: string | null; status: string }[];
+  /** Every email and letter for it that was not set aside, oldest first. `batchId`: the letters it was prepared together with, if it was. */
+  items: { type: "email" | "letter"; kind: string | null; status: string; batchId: string | null }[];
   /** Its viewings that were not cancelled, in the order they happen. */
   viewings: { at: string; status: "booked" | "done" }[];
   /** When the last thing was done about it. */
@@ -83,11 +83,11 @@ export async function readPipeline(tx: Tx, businessId: string, shown = PIPELINE_
   const viewings = new Map<string, PipelineHouse["viewings"]>();
   if (ids.length > 0) {
     const both = (await tx.query(
-      `select property_id, 'email' as type, kind, status, created_at from property_messages where property_id = any ($1::uuid[]) and status <> 'not_sent'
+      `select property_id, 'email' as type, kind, status, null::uuid as batch_id, created_at from property_messages where property_id = any ($1::uuid[]) and status <> 'not_sent'
        union all
-       select property_id, 'letter' as type, null as kind, status, created_at from property_letters where property_id = any ($1::uuid[]) and status <> 'not_sent'
+       select property_id, 'letter' as type, null as kind, status, batch_id, created_at from property_letters where property_id = any ($1::uuid[]) and status <> 'not_sent'
        order by created_at`, [ids])).rows;
-    for (const i of both) items.set(i.property_id, [...(items.get(i.property_id) ?? []), { type: i.type, kind: i.kind ?? null, status: API_STATUS[i.status as Status] ?? i.status }]);
+    for (const i of both) items.set(i.property_id, [...(items.get(i.property_id) ?? []), { type: i.type, kind: i.kind ?? null, status: API_STATUS[i.status as Status] ?? i.status, batchId: i.batch_id ?? null }]);
     const seen = (await tx.query("select property_id, viewing_at, status from property_viewings where property_id = any ($1::uuid[]) and status <> 'cancelled' order by viewing_at", [ids])).rows;
     for (const s of seen) viewings.set(s.property_id, [...(viewings.get(s.property_id) ?? []), { at: (s.viewing_at as Date).toISOString(), status: s.status }]);
   }

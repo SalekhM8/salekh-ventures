@@ -1,4 +1,5 @@
 import { SignIn } from "./SignIn";
+import "../property/property.css";
 
 export const metadata = { title: "Sign in | The White House", robots: { index: false, follow: false } };
 
