@@ -10,7 +10,7 @@ import { useCallback, useEffect, useState } from "react";
 
 type Role = "client" | "owner";
 interface Play { name: string; value: number; value_note: string; numbers: { price: number; stamp_duty: number; legal: number; works: number; selling: number; all_in: number }; profit: number; max_price: number; break_even: number; tested: string }
-interface Sheet { fa: number | null; type: string; worth_now: number; worth_note: string; plays: Play[]; best: string; checks: string[]; street_sales: [string, string, number][]; sell_rating?: number; profit_rating?: number; why?: string[] }
+interface Sheet { fa: number | null; type: string; worth_now: number; worth_note: string; plays: Play[]; best: string; checks: string[]; street_sales: [string, string, number][]; sell_rating?: number; profit_rating?: number; why?: string[]; max_at?: { label: string; per_m2: number; works: number; max_price: number }[] }
 interface Decision { decision: "interested" | "pass"; reason: string | null; at: string }
 interface House {
   id: string; address: string; postcode: string; market: "on" | "off"; price: number; priceKind: string; listingUrl: string | null;
@@ -109,11 +109,15 @@ function HouseCard({ h, open }: { h: House; open: () => void }) {
   );
 }
 
-function Numbers({ play }: { play: Play }) {
+function Numbers({ play, levels }: { play: Play; levels?: Sheet["max_at"] }) {
   const x = play.numbers;
   const rows: [string, string, boolean?][] = [
     ["Purchase", gbp(x.price)], ["Stamp duty", gbp(x.stamp_duty)], ["Legal", gbp(x.legal)], ["Works", gbp(x.works)], ["Selling costs", gbp(x.selling)], ["All in", gbp(x.all_in), true],
-    ["Value after", gbp(play.value)], ["Profit", gbp(play.profit), true], ["Return on total in", `${Math.round((play.profit / x.all_in) * 100)}%`], ["Break-even price", gbp(play.break_even)], ["Most to pay for your return", gbp(play.max_price)],
+    ["Value after", gbp(play.value)], ["Profit", gbp(play.profit), true], ["Return on total in", `${Math.round((play.profit / x.all_in) * 100)}%`], ["Break-even price", gbp(play.break_even)],
+    // The most to pay at each level of works when the list carries them; the level the sheet is worked at is shown in bold.
+    ...(Array.isArray(levels) && levels.length
+      ? levels.map((l): [string, string, boolean?] => [`Most to pay: ${l.label.toLowerCase()} (£${l.per_m2} per m²)`, gbp(l.max_price), l.max_price === play.max_price])
+      : [["Most to pay for your return", gbp(play.max_price)] as [string, string, boolean?]]),
   ];
   return <table><tbody>{rows.map(([k, v, bold]) => <tr key={k} className={bold ? "t" : undefined}><td>{k}</td><td className="r">{v}</td></tr>)}</tbody></table>;
 }
@@ -364,7 +368,7 @@ function DealSheet({ id, role, dryRun, back, changed }: { id: string; role: Role
             <div>
               <p className="label">The play: {play.name}</p>
               <p style={{ marginTop: 6, fontSize: 14 }}>Value after works: {play.value_note.replace(/^done up: /, "")}.</p>
-              <p className="small" style={{ marginTop: 4 }}>{cap(h.sheet.worth_note)}: worth {gbp(h.sheet.worth_now)} as it stands. {cap(play.tested)}.</p>
+              <p className="small" style={{ marginTop: 4 }}>{cap(h.sheet.worth_note)}: worth {gbp(h.sheet.worth_now)} as it stands.{play.tested ? ` ${cap(play.tested)}.` : ""}</p>
               <p className="label sec">Watch for</p>
               <ul className="bul">{(h.sheet.checks.length ? h.sheet.checks : ["Nothing specific on record."]).map((c) => <li key={c}>{cap(c)}</li>)}</ul>
               <p className="label sec">Same street, sold since 2024</p>
@@ -375,7 +379,7 @@ function DealSheet({ id, role, dryRun, back, changed }: { id: string; role: Role
             </div>
             <div>
               <p className="label">The numbers {h.market === "on" ? "at asking" : "at its value today"}</p>
-              <div style={{ marginTop: 4 }}><Numbers play={play} /></div>
+              <div style={{ marginTop: 4 }}><Numbers play={play} levels={h.sheet.max_at} /></div>
             </div>
           </div>
         </div>

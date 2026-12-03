@@ -60,6 +60,8 @@ export const houseSchema = z.strictObject({
   /** Two ratings out of five, when the list carries them: how likely the house is to sell, and the profit. Shown as they are. */
   sell_rating: z.number().int().min(1).max(5).optional(),
   profit_rating: z.number().int().min(1).max(5).optional(),
+  /** The most to pay at each level of works (light, full, heavy), when the list carries them. The person viewing picks the level they see. */
+  max_at: z.array(z.strictObject({ label: text(60).min(1), per_m2: money, works: money, max_price: money })).min(1).max(5).optional(),
 });
 
 export type ListHouse = z.infer<typeof houseSchema>;
