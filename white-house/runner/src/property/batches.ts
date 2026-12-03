@@ -165,7 +165,7 @@ export function createBatches(deps: PropertyDeps, room: { enter: () => Promise<E
     if (!e.ok) return e.answer;
     await letters.sync();
     return tx(async (t) => {
-      const rows = (await t.query("select * from property_letter_batches where business_id = $1 order by created_at desc, property_letter_batch_id limit 20", [e.floor.businessId])).rows;
+      const rows = (await t.query("select * from property_letter_batches where business_id = $1 and prepared > 0 order by created_at desc, property_letter_batch_id limit 20", [e.floor.businessId])).rows;
       const batches = [];
       for (const b of rows) {
         const { id, createdAt, asked, prepared, count, standing, decidedAt } = await read(t, b);
@@ -212,14 +212,17 @@ export function createBatches(deps: PropertyDeps, room: { enter: () => Promise<E
         if (Math.min(await readRung(t, e.floor.businessId, LETTER_ACTION), postLetterAction.maxRung) < 2) return { ok: false, reason: "recommend_only" };
         const params: unknown[] = [e.floor.businessId];
         const where = filterSql({ ...filter, market: "off" }, params);
-        // More than asked for, so that a lead which turns out to be on the do-not-contact list can be passed over.
+        // A few more than asked for, in case one is passed on or written to while the letters are being made.
         const found = await t.query(
           `select p.property_id, p.address, p.postcode from properties p
             where ${where}
               and coalesce(p.lead ->> 'num', '') <> ''
               and coalesce((select d.decision from property_decisions d where d.property_id = p.property_id order by d.created_at desc, d.property_decision_id desc limit 1), '') <> 'pass'
               and not exists (select 1 from property_letters l where l.property_id = p.property_id and not (l.status = 'not_sent' and l.not_sent_reason = any ($${params.length + 1}::text[])))
-            order by p.lead_rank, p.address_key limit $${params.length + 2}`, [...params, NOT_A_LETTER, n + 100]);
+              -- The house's own address on the do-not-contact list, keyed as postalKey() keys it.
+              and not exists (select 1 from suppressions s where (s.business_id is null or s.business_id = p.business_id) and s.kind = 'postal_address'
+                                 and s.value_key = trim(regexp_replace(lower(p.address || ' ' || p.postcode), '[^a-z0-9]+', ' ', 'g')))
+            order by p.lead_rank, p.address_key limit $${params.length + 2}`, [...params, NOT_A_LETTER, n + 20]);
         const first = found.rows[0];
         if (!first) return { ok: false, reason: "no_leads_match" };
         // The letter as it would be for the first of them. If the client's wording still has a part to fill in, or does
@@ -236,7 +239,8 @@ export function createBatches(deps: PropertyDeps, room: { enter: () => Promise<E
       let stopped: string | null = null;
       for (const propertyId of start.candidates) {
         if (prepared >= n) break;
-        // On the do-not-contact list, passed on or taken off the list a moment ago: passed over, and no draft is made.
+        // Checked again by the letters' own rule in the moment before each is made: on the do-not-contact list, passed on
+        // or taken off the list a moment ago, it is passed over and no draft is made.
         if (await tx((t) => blockedReason(t, propertyId, null))) continue;
         const made = await letters.create(propertyId, { toTheOwner: true }, { batchId });
         if (made.status !== 200) continue;
@@ -253,6 +257,8 @@ export function createBatches(deps: PropertyDeps, room: { enter: () => Promise<E
         await roomEvent(t, { tenantId, businessId: e.floor.businessId, now: deps.clock(), reasonCode: "letters_prepared", summary: `${prepared} letters to owners were prepared together`, payload: { prepared, asked: n } });
       });
       deps.changed();
+      // Every lead that matched was taken in the moment between choosing and making: there is nothing to show.
+      if (prepared === 0 && !stopped) return { status: 409, reason: "no_leads_match" };
       return view(batchId);
     } finally {
       preparing = false;
