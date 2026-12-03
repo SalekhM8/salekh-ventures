@@ -9,8 +9,8 @@
 import { useCallback, useEffect, useState } from "react";
 
 type Role = "client" | "owner";
-interface Play { name: string; value: number; value_note: string; numbers: { price: number; stamp_duty: number; legal: number; works: number; selling: number; all_in: number }; profit: number; max_price: number; break_even: number; tested: string }
-interface Sheet { fa: number | null; type: string; worth_now: number; worth_note: string; plays: Play[]; best: string; checks: string[]; street_sales: [string, string, number][]; sell_rating?: number; profit_rating?: number; why?: string[]; max_at?: { label: string; per_m2: number; works: number; max_price: number }[] }
+interface Play { name: string; value: number; value_note: string; numbers: { price: number; stamp_duty: number; legal: number; works: number; selling: number; all_in: number; fees?: number }; profit: number; max_price: number; break_even: number; tested: string }
+interface Sheet { fa: number | null; type: string; worth_now: number; worth_note: string; plays: Play[]; best: string; checks: string[]; street_sales: [string, string, number][]; sell_rating?: number; profit_rating?: number; why?: string[]; seen?: string[]; seen_note?: string; max_at?: { label: string; per_m2: number; works: number; max_price: number }[] }
 interface Decision { decision: "interested" | "pass"; reason: string | null; at: string }
 interface Viewing { id: string; at: string; how: "agent" | "open" | "owner"; status: "booked" | "done" | "cancelled" }
 interface House {
@@ -126,7 +126,7 @@ function HouseCard({ h, open }: { h: House; open: () => void }) {
 function Numbers({ play, levels }: { play: Play; levels?: Sheet["max_at"] }) {
   const x = play.numbers;
   const rows: [string, string, boolean?][] = [
-    ["Purchase", gbp(x.price)], ["Stamp duty", gbp(x.stamp_duty)], ["Legal", gbp(x.legal)], ["Works", gbp(x.works)], ["Selling costs", gbp(x.selling)], ["All in", gbp(x.all_in), true],
+    ["Purchase", gbp(x.price)], ["Stamp duty", gbp(x.stamp_duty)], ["Legal", gbp(x.legal)], ["Works", gbp(x.works)], ...(typeof x.fees === "number" && x.fees > 0 ? [["Auction reservation fee", gbp(x.fees)] as [string, string, boolean?]] : []), ["Selling costs", gbp(x.selling)], ["All in", gbp(x.all_in), true],
     ["Value after", gbp(play.value)], ["Profit", gbp(play.profit), true], ["Return on total in", `${Math.round((play.profit / x.all_in) * 100)}%`], ["Break-even price", gbp(play.break_even)],
     // The most to pay at each level of works when the list carries them; the level the sheet is worked at is shown in bold.
     ...(Array.isArray(levels) && levels.length
@@ -417,6 +417,14 @@ function DealSheet({ id, role, dryRun, back, changed }: { id: string; role: Role
         <div className="card" style={{ marginTop: 12 }}>
           <p className="label">Why it&apos;s here</p>
           <ul className="bul">{h.sheet.why.map((w, i) => <li key={`${i}-${w}`}>{w}</li>)}</ul>
+        </div>
+      )}
+
+      {h.sheet.seen && h.sheet.seen.length > 0 && (
+        <div className="card" style={{ marginTop: 12 }}>
+          <p className="label">What the photos show</p>
+          <ul className="bul">{h.sheet.seen.map((w, i) => <li key={`${i}-${w}`}>{w}</li>)}</ul>
+          {h.sheet.seen_note && <p className="small" style={{ marginTop: 6, color: "var(--muted)" }}>{h.sheet.seen_note}</p>}
         </div>
       )}
 

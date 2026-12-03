@@ -24,7 +24,7 @@ const play = z.strictObject({
   value: money,
   value_note: text(300),
   months: z.number().int().positive().max(120),
-  numbers: z.strictObject({ price: money, stamp_duty: money, legal: money, works: money, finance: money, selling: money, all_in: money }),
+  numbers: z.strictObject({ price: money, stamp_duty: money, legal: money, works: money, finance: money, selling: money, all_in: money, /** A fee on top of the price, such as an auction reservation fee. */ fees: money.optional() }),
   profit: z.number().finite(),
   max_price: money,
   break_even: money,
@@ -60,6 +60,9 @@ export const houseSchema = z.strictObject({
   /** Two ratings out of five, when the list carries them: how likely the house is to sell, and the profit. Shown as they are. */
   sell_rating: z.number().int().min(1).max(5).optional(),
   profit_rating: z.number().int().min(1).max(5).optional(),
+  /** What the photos on the selling agent's own listing show, in the list maker's words: up to 8 short lines, and one line on where and when they were seen. */
+  seen: z.array(text(400).min(1)).max(8).optional(),
+  seen_note: text(200).optional(),
   /** The most to pay at each level of works (light, full, heavy), when the list carries them. The person viewing picks the level they see. */
   max_at: z.array(z.strictObject({ label: text(60).min(1), per_m2: money, works: money, max_price: money })).min(1).max(5).optional(),
 });
