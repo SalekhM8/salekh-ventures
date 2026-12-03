@@ -43,6 +43,8 @@ test("the import is strict: an unknown field, a rating out of range, a person's 
   await refused([{ ...fixtureLead(0), url: "https://listings.example.test/x" }], /^lead 1: .*url/);
   await refused([{ ...fixtureLead(6, { market: "on" }), band: "D" }], /^lead 1: .*band/);
   await refused([{ ...fixtureLead(6, { market: "on" }), url: "http://listings.example.test/plain" }], /^lead 1: url/);
+  await refused([{ ...fixtureLead(6, { market: "on" }), price_kind: "its value today" }], /^lead 1: price_kind/);
+  await refused([{ ...fixtureLead(6, { market: "on" }), price: 100000.5 }], /^lead 1: price/);
   // No person's contact details, even written into a sentence.
   await refused([{ ...fixtureLead(0), signs: ["Ring the owner on 07000 000000."] }], /must not carry an email address or a telephone number/);
   await refused([{ ...fixtureLead(0), profit_basis: "Write to owner@fixture-owner.example.test." }], /must not carry an email address or a telephone number/);
@@ -62,7 +64,7 @@ test("the import is strict: an unknown field, a rating out of range, a person's 
   const levels = [{ label: "Light works", per_m2: 300, works: 21000, max_price: 90000 }, { label: "Full works", per_m2: 700, works: 49000, max_price: 70000 }, { label: "Heavy works", per_m2: 1100, works: 77000, max_price: 50000 }];
   const rich = [
     { ...fixtureLead(0), worth_now: 110000, done_up_value: 160000, done_up_from: "4 sales on its street and 146 in the wider area", most_to_pay_levels: levels },
-    { ...fixtureLead(6, { market: "on" }), seen: ["A fixture kitchen, dated."], seen_note: "Seen on the agent's page, 1 December 2026.", most_to_pay: 90000, most_to_pay_levels: levels, done_up_value: 150000, cautions: ["A fixture caution."], why: ["A fixture reason."] },
+    { ...fixtureLead(6, { market: "on" }), price_kind: "auction guide", seen: ["A fixture kitchen, dated."], seen_note: "Seen on the agent's page, 1 December 2026.", most_to_pay: 90000, most_to_pay_levels: levels, done_up_value: 150000, cautions: ["A fixture caution."], why: ["A fixture reason."] },
   ];
   const stored = await r.load(rich);
   assert.deepEqual(stored.body, { imported: { version: "leads-v1", total: 2, added: 2, changed: 0, unchanged: 0, onMarket: 1, offMarket: 1, complete: false, dropped: null } });
@@ -174,8 +176,8 @@ test("reading: 50 to a page in rank order, at most 200; every filter; and the co
   const first = await r.list();
   assert.deepEqual([first.total, first.page, first.per, first.pages, first.leads.length], [130, 1, 50, 3, 50]);
   assert.deepEqual(first.leads.map((l) => l.rank), Array.from({ length: 50 }, (_, i) => i + 1));
-  assert.deepEqual(first.leads[0], { id: first.leads[0].id, address: "1 Fixture Lark Row", postcode: "ZZ1 1ZZ", market: "off", sellRating: 4, profitRating: 4, type: "terraced", floorArea: 70, price: null, next: "Send a letter", rank: 1, onList: true, hasSheet: false, decision: null, open: [] });
-  assert.deepEqual([first.leads[6].market, first.leads[6].price, first.leads[6].next], ["on", 106000, "Read the photos"]);
+  assert.deepEqual(first.leads[0], { id: first.leads[0].id, address: "1 Fixture Lark Row", postcode: "ZZ1 1ZZ", market: "off", sellRating: 4, profitRating: 4, type: "terraced", floorArea: 70, price: null, priceKind: null, next: "Send a letter", rank: 1, onList: true, hasSheet: false, decision: null, open: [] });
+  assert.deepEqual([first.leads[6].market, first.leads[6].price, first.leads[6].priceKind, first.leads[6].next], ["on", 106000, "asking", "Read the photos"]);
   const third = await r.list("?page=3");
   assert.deepEqual([third.leads.length, third.leads[0].rank, third.leads.at(-1).rank], [30, 101, 130]);
   assert.deepEqual([(await r.list("?page=4")).leads.length, (await r.list("?per=200")).leads.length, (await r.list("?per=7&page=2")).leads.map((l) => l.rank)], [0, 130, [8, 9, 10, 11, 12, 13, 14]]);

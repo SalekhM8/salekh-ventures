@@ -16,6 +16,9 @@ import type { Member } from "../control/members.js";
  *   - NO PERSON'S DETAILS      a lead has no field for a name, a telephone number or an email address, and its
  *                              sentences are refused if one is written into them. The owner of a house that is not
  *                              for sale is a private individual: the room never holds who they are
+ *   - a price for sale only    a house for sale has its asking price, or the guide price of a lot at auction (the lead
+ *                              says which; the row's own kind is "asking" for both: the price it is offered at). A
+ *                              house that is not for sale has no price at all
  *   - known by its address     the same address key as the short list. Where two houses FOR SALE are printed with
  *                              one address (a road with no house number, listed twice), the second is told apart
  *                              by its listing link, so that both are kept
@@ -67,7 +70,8 @@ const onMarket = z.strictObject({
   ...common,
   market: z.literal("on"),
   price: pounds.positive(),
-  price_kind: z.literal("asking"),
+  /** What the price is: the agent's asking price, or the guide price of a lot at auction. Nothing else is a price for a house for sale. */
+  price_kind: z.enum(["asking", "auction guide"]),
   url: z.string().url().max(500).startsWith("https://").nullable(),
   lists: z.array(line(60)).max(20),
   days_on_market: z.number().int().nonnegative().max(100_000).nullable(),
@@ -341,8 +345,9 @@ export interface LeadRowView {
   type: string | null;
   /** Square metres. */
   floorArea: number | null;
-  /** The asking price, for a house that is for sale. */
+  /** The asking price (or the guide price at auction), for a house that is for sale, and which of the two it is. */
   price: number | null;
+  priceKind: string | null;
   next: string;
   rank: number;
   onList: boolean;
@@ -372,7 +377,7 @@ async function readPage(tx: Tx, businessId: string, f: LeadFilter, page: number,
   const total = Number((await tx.query(`select count(*)::int as n from properties p where ${where}`, params)).rows[0].n);
   const rows = (await tx.query(
     `select p.property_id, p.address, p.postcode, p.market, p.price, p.sell_rating, p.profit_rating, p.next_step, p.lead_rank, p.on_list, (p.sheet is not null) as has_sheet,
-            p.lead ->> 'type' as type, (p.lead ->> 'fa')::float as fa, ${LATEST_DECISION} as decision
+            p.lead ->> 'type' as type, (p.lead ->> 'fa')::float as fa, p.lead ->> 'price_kind' as lead_price_kind, ${LATEST_DECISION} as decision
        from properties p where ${where} order by p.lead_rank, p.address_key limit $${params.length + 1} offset $${params.length + 2}`, [...params, per, (page - 1) * per])).rows;
   const ids = rows.map((r) => r.property_id as string);
   const open = new Map<string, LeadRowView["open"]>();
@@ -387,7 +392,7 @@ async function readPage(tx: Tx, businessId: string, f: LeadFilter, page: number,
     total,
     leads: rows.map((r): LeadRowView => ({
       id: r.property_id, address: r.address, postcode: r.postcode, market: r.market, sellRating: Number(r.sell_rating), profitRating: Number(r.profit_rating),
-      type: r.type ?? null, floorArea: r.fa === null ? null : Number(r.fa), price: r.price === null ? null : Number(r.price), next: r.next_step, rank: Number(r.lead_rank),
+      type: r.type ?? null, floorArea: r.fa === null ? null : Number(r.fa), price: r.price === null ? null : Number(r.price), priceKind: r.price === null ? null : (r.lead_price_kind ?? "asking"), next: r.next_step, rank: Number(r.lead_rank),
       onList: r.on_list === true, hasSheet: r.has_sheet === true, decision: r.decision ?? null, open: open.get(r.property_id) ?? [],
     })),
   };

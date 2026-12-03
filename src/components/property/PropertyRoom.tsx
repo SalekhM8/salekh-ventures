@@ -1,55 +1,48 @@
 "use client";
 
-/* The Property room: a client's houses, the deal sheet for each, Interested or Pass, the drafts of emails and
-   letters with their yes, and a record of the viewings booked. Built to the static designs in white-house/design/property, class for class.
+/* The Property room: a client's leads (every house in their area, rated) and their short list of houses with a full
+   deal sheet; Interested or Pass on each; the drafts of emails and letters with their yes; and a record of the
+   viewings booked. Built to the static designs in white-house/design/property, class for class. The leads' own
+   screens are in Leads.tsx and LeadSheet.tsx; what the screens share is in common.tsx.
 
    Everything is read from, and done through, the site's own proxy (/api/house/...), which adds who is signed in on
    the server. Nothing here can send anything by itself: a yes is recorded by the runner, and in dry run that is all. */
 
 import { useCallback, useEffect, useState } from "react";
+import { api, cap, count, gbp, Ratings, statusLine, why, WHY, YourDecision, type Decision, type Lead, type LeadCounts, type OpenItem, type Role, type Viewing } from "./common";
+import { Leads } from "./Leads";
+import { LeadSheet } from "./LeadSheet";
 
-type Role = "client" | "owner";
 interface Play { name: string; value: number; value_note: string; numbers: { price: number; stamp_duty: number; legal: number; works: number; selling: number; all_in: number; fees?: number }; profit: number; max_price: number; break_even: number; tested: string }
 interface Sheet { fa: number | null; type: string; worth_now: number; worth_note: string; plays: Play[]; best: string; checks: string[]; street_sales: [string, string, number][]; sell_rating?: number; profit_rating?: number; why?: string[]; seen?: string[]; seen_note?: string; max_at?: { label: string; per_m2: number; works: number; max_price: number }[] }
-interface Decision { decision: "interested" | "pass"; reason: string | null; at: string }
-interface Viewing { id: string; at: string; how: "agent" | "open" | "owner"; status: "booked" | "done" | "cancelled" }
-interface House {
-  id: string; address: string; postcode: string; market: "on" | "off"; price: number; priceKind: string; listingUrl: string | null;
-  agent: { name: string | null; email: string; source: string } | null; sheet: Sheet; decision: Decision | null;
-  open: { type: "email" | "letter"; id: string; kind: string | null; status: string }[];
+/** What a house on the short list and a lead have in common: they are the same thing to the runner. */
+interface Place {
+  id: string; address: string; postcode: string; market: "on" | "off"; listingUrl: string | null;
+  agent: { name: string | null; email: string; source: string } | null; decision: Decision | null; open: OpenItem[];
   /** Absent only from a runner that does not record viewings yet. */
   viewings?: Viewing[];
+  /** The lead, when the leads list names this house; and whether its newest complete list still does. */
+  lead?: Lead | null;
+  onList?: boolean;
 }
+/** A house on the short list: it has a full sheet, and so a price. */
+interface House extends Place { price: number; priceKind: string; sheet: Sheet }
+/** Whatever was opened: a house with a sheet, a lead with none, or both. */
+interface Opened extends Place { price: number | null; priceKind: string | null; sheet: Sheet | null }
 interface Message { id: string; kind: "enquire" | "viewing" | "offer"; status: string; to: { name: string | null; email: string } | null; subject: string; body: string; offerAmount: number | null; problems: string[]; warnings: string[]; payloadHash: string | null; reason: string | null; note: string | null; auto?: boolean; sendsAt?: string | null }
-interface Letter { auto?: boolean; sendsAt?: string | null; id: string; status: string; ownerName: string | null; ownerAddress: string | null; titleNumber: string | null; body: string; problems: string[]; notes: string[]; payloadHash: string | null; reason: string | null; note: string | null }
-interface Detail { house: House; decisions: Decision[]; messages: Message[]; letters: Letter[] }
-interface Listing { houses: House[]; ratingsNote?: string | null; mode: "dry_run" | "live"; mailbox: { connected: boolean }; post: { connected: boolean } }
+interface Letter { auto?: boolean; sendsAt?: string | null; toTheOwner?: boolean; id: string; status: string; ownerName: string | null; ownerAddress: string | null; titleNumber: string | null; body: string; problems: string[]; notes: string[]; payloadHash: string | null; reason: string | null; note: string | null }
+interface Detail { house: Opened; decisions: Decision[]; messages: Message[]; letters: Letter[] }
+interface ComingUp { total: number; viewings: { id: string; propertyId: string; at: string; how: string; address: string; postcode: string }[] }
+interface Listing { houses: House[]; comingUp?: ComingUp; ratingsNote?: string | null; mode: "dry_run" | "live"; mailbox: { connected: boolean }; post: { connected: boolean } }
 
-const gbp = (n: number) => `£${Math.round(n).toLocaleString("en-GB")}`;
 const TYPE: Record<string, string> = { T: "Terraced", S: "Semi-detached", D: "Detached" };
 /** Enough rows to show the whole text without scrolling, on a narrow screen too. */
 const rowsFor = (text: string) => Math.min(40, Math.max(6, text.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 34)), 1)));
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const meta = (h: House) => [TYPE[h.sheet.type] ?? h.sheet.type, h.sheet.fa ? `${h.sheet.fa} m²` : null, h.market === "on" ? "on the market" : "not on the market"].filter(Boolean).join(" · ");
 const KIND: Record<string, string> = { enquire: "Enquiry email", viewing: "Viewing request", offer: "Offer email" };
 const STATUS: Record<string, [string, string]> = {
   draft: ["idle", "Draft"], scheduled: ["waiting", "Goes without asking"], waiting_for_you: ["waiting", "Waiting for your yes"], approved: ["waiting", "Approved, not sent yet"], approved_not_sent: ["idle", "Approved, not sent"],
   sending: ["waiting", "Sending"], sent: ["done", "Sent"], failed: ["failed", "Failed to send"], not_sent: ["idle", "Not sent"],
-};
-/** Why something cannot go, in plain words. */
-const WHY: Record<string, string> = {
-  no_recipient: "It has nobody to go to yet. Type the estate agent's email address.", fails_checks: "It cannot be sent as it is. See what needs changing below.",
-  suppressed: "That address is on your do-not-contact list.", house_passed: "You passed on this house.", no_title_details: "Type the owner's name and address from the title first.",
-  privacy_wording_missing: "The privacy wording for letters has not been supplied yet.", kill_switch: "Everything is stopped at the moment.", cap_exceeded: "Today's limit has been reached. Try again tomorrow.",
-  payload_mismatch: "It changed since you last saw it. Read it again, then press the button.", wrong_account: "Only the client can say yes to this.", only_the_client_sets_an_offer: "Only the client can set the figure of an offer.",
-  no_mailbox: "Your mailbox is not connected yet, so it has not been sent.", post_not_connected: "Letters cannot be posted yet, so it has not gone.", not_permitted: "You cannot do that here.",
-  switched_off: "It did not go by itself: sending without asking was switched off. It needs your yes now.", everything_was_stopped: "It did not go by itself: everything was stopped. It needs your yes now.",
-  no_longer_matches_your_rules: "It did not go by itself: the house no longer matches your rules. It needs your yes now.", agent_changed: "It did not go by itself: the agent's address has changed since it was drafted. It needs your yes now.",
-  daily_limit: "Today's limit has been reached, so it waits for another day.", monthly_limit: "It did not go by itself: this month's limit for money has been reached. It needs your yes now.",
-  already_one_for_this_house: "It did not go by itself: there is already one of these for this house.", title_needs_a_person: "The title has more than one address on it. Type the owner's name and address in yourself.",
-  letter_changed: "It did not go by itself: the wording changed since it was drafted. It needs your yes now.",
-  already_recorded: "That viewing is already recorded.", already_done: "That viewing is already marked as done.", already_cancelled: "That viewing is already cancelled.",
-  recommend_only: "Sending is not switched on for this room.", template_not_valid: "The template for this needs putting right first.", no_offer_figure: "Type the amount you are offering.",
 };
 /** When something will go without asking, as the client reads a time: "14:30 on 3 December". */
 const when = (iso: string) => { const d = new Date(iso); return `${d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })} on ${d.toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`; };
@@ -63,46 +56,9 @@ const viewingTime = (iso: string) => {
   const d = new Date(iso);
   return `${d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) })} at ${d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
 };
-const why = (reason: string | null | undefined) => (reason ? (WHY[reason] ?? "That could not be done. Try again.") : "");
-
-async function api<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<{ ok: boolean; status: number; body: T & { reason?: string } }> {
-  try {
-    const res = await fetch(`/api/house/v1/property/${path}`, { method, headers: body === undefined ? undefined : { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body), cache: "no-store" });
-    return { ok: res.ok, status: res.status, body: (await res.json().catch(() => ({}))) as T & { reason?: string } };
-  } catch {
-    return { ok: false, status: 0, body: {} as T & { reason?: string } };
-  }
-}
-
-function Marks({ n }: { n: number }) {
-  return <span className="marks" aria-hidden="true">{[1, 2, 3, 4, 5].map((i) => <i key={i} className={i <= n ? "f" : undefined} />)}</span>;
-}
-/** The two ratings out of five. Shown only when the list carries them. */
-function Ratings({ sheet }: { sheet: Sheet }) {
-  const ok = (n: unknown): n is number => typeof n === "number" && n >= 1 && n <= 5;
-  if (!ok(sheet.sell_rating) && !ok(sheet.profit_rating)) return null;
-  return (
-    <div className="rates">
-      {ok(sheet.sell_rating) && <div className="rate"><b>Likely to sell</b><Marks n={sheet.sell_rating} /><span>{sheet.sell_rating} of 5</span></div>}
-      {ok(sheet.profit_rating) && <div className="rate"><b>Profit</b><Marks n={sheet.profit_rating} /><span>{sheet.profit_rating} of 5</span></div>}
-    </div>
-  );
-}
-
-function statusLine(h: House): [string, string] {
-  const waiting = h.open.find((o) => o.status === "waiting_for_you");
-  if (waiting) return ["waiting", waiting.type === "letter" ? "A letter is waiting for your yes" : `${waiting.kind === "offer" ? "An offer" : waiting.kind === "viewing" ? "A viewing request" : "An enquiry"} is waiting for your yes`];
-  const going = h.open.find((o) => o.status === "scheduled");
-  if (going) return ["waiting", going.type === "letter" ? "A letter will be posted without asking" : `${going.kind === "viewing" ? "A viewing request" : "An enquiry"} will go without asking`];
-  if (h.decision?.decision === "pass") return ["idle", `Passed: ${h.decision.reason ?? ""}`];
-  if (h.decision?.decision === "interested") return ["done", "Interested"];
-  if (h.open.length > 0) return ["idle", "A draft is open"];
-  return ["idle", "No decision yet"];
-}
-
 function HouseCard({ h, open }: { h: House; open: () => void }) {
   const play = h.sheet.plays[0];
-  const [tone, line] = statusLine(h);
+  const [tone, line] = statusLine(h.open, h.decision?.decision ?? null, h.decision?.reason ?? null);
   return (
     <li className="card">
       <div className="head">
@@ -113,7 +69,7 @@ function HouseCard({ h, open }: { h: House; open: () => void }) {
         <div style={{ textAlign: "right" }}><div className="price">{gbp(h.price)}</div><div className="small">{h.priceKind}</div></div>
       </div>
       {h.sheet.why?.[0] && <p className="why1">{h.sheet.why[0]}</p>}
-      <Ratings sheet={h.sheet} />
+      <Ratings sell={h.sheet.sell_rating} profit={h.sheet.profit_rating} />
       {play && <p className="small" style={{ marginTop: 10, color: "var(--muted)" }}>Profit {gbp(play.profit)} at this price · most to pay {gbp(play.max_price)}</p>}
       <div className="head" style={{ marginTop: 12, alignItems: "center" }}>
         <span className={`state ${tone}`}>{line}</span>
@@ -232,8 +188,10 @@ function LetterCard({ l, role, dryRun, reload }: { l: Letter; role: Role; dryRun
         : l.status === "scheduled" && l.sendsAt ? <p className="note" style={{ marginTop: 12 }}><b>This will be posted without asking at {when(l.sendsAt)},</b> as you set in Settings. Press Don&apos;t post to stop it. If you change it, it will wait for your yes instead.</p>
         : dryRun && open && <p className="note" style={{ marginTop: 12 }}><b>Dry run.</b> Nothing will be posted. If you press Post it, your yes is recorded and that is all.</p>}
       {l.notes.map((n) => <p key={n} className="small" style={{ marginTop: 10 }}>{n}</p>)}
-      <p className="label sec">The owner, from the title register</p>
-      <p style={{ marginTop: 6, fontSize: 14 }}>Type the owner&apos;s name and address exactly as the title gives them. By post only: there is nowhere to put an email address or a telephone number.</p>
+      <p className="label sec">{l.toTheOwner ? "Addressed to The Owner" : "The owner, from the title register"}</p>
+      <p style={{ marginTop: 6, fontSize: 14 }}>{l.toTheOwner
+        ? "This letter goes to The Owner at the house's own address. No title was looked up and no name is held. If you have the owner's name and address from the title, type them here instead. By post only: there is nowhere to put an email address or a telephone number."
+        : "Type the owner's name and address exactly as the title gives them. By post only: there is nowhere to put an email address or a telephone number."}</p>
       <div className="two" style={{ marginTop: 4, gap: 10 }}>
         <div>
           <label className="flabel" htmlFor={`n-${l.id}`}>Owner&apos;s name</label>
@@ -263,7 +221,7 @@ function LetterCard({ l, role, dryRun, reload }: { l: Letter; role: Role; dryRun
 }
 
 /** The viewings of one house, and a plain way to write one down. A record only: nothing is sent to anyone, in dry run or not. */
-function Viewings({ h, reload }: { h: House; reload: () => Promise<void> }) {
+function Viewings({ h, reload }: { h: Place; reload: () => Promise<void> }) {
   const [at, setAt] = useState("");
   const [how, setHow] = useState<Viewing["how"]>(h.market === "on" ? "agent" : "owner");
   const [busy, setBusy] = useState(false);
@@ -323,11 +281,14 @@ function Viewings({ h, reload }: { h: House; reload: () => Promise<void> }) {
   );
 }
 
-function DealSheet({ id, role, dryRun, back, changed }: { id: string; role: Role; dryRun: boolean; back: () => void; changed: () => void }) {
+/**
+ * One house or lead, opened. With a full sheet it is the deal sheet; a lead with none is shown as a lead, and so is
+ * a house that has both when it was opened from the leads (`asLead`), with a way through to its sheet.
+ */
+function DealSheet({ id, role, dryRun, asLead, back, changed }: { id: string; role: Role; dryRun: boolean; asLead: boolean; back: () => void; changed: () => void }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [missing, setMissing] = useState(false);
-  const [passing, setPassing] = useState(false);
-  const [reason, setReason] = useState("");
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [said, setSaid] = useState("");
   const [busy, setBusy] = useState(false);
   const [agentName, setAgentName] = useState("");
@@ -340,9 +301,32 @@ function DealSheet({ id, role, dryRun, back, changed }: { id: string; role: Role
     void fetchDetail().then((r) => { if (live) apply(r); });
     return () => { live = false; };
   }, [apply, fetchDetail]);
+  // Back to where it was opened from: the leads, unless the room was on its short list.
+  const backLabel = asLead && (!detail || detail.house.lead) ? "All leads" : "All houses";
   if (missing) return <main className="wrap"><button type="button" className="link" onClick={back}>All houses</button><p className="lede">That house could not be found.</p></main>;
   if (!detail) return <main className="wrap"><p className="small">Loading the house…</p></main>;
-  const h = detail.house;
+  const opened = detail.house;
+  const reload = async () => { await load(); changed(); };
+  const live = (statuses: string[]) => (x: { status: string }) => statuses.includes(x.status);
+  const shownMessages = detail.messages.filter(live(["draft", "waiting_for_you", "approved", "approved_not_sent", "sending", "sent", "failed"]));
+  const shownLetters = detail.letters.filter(live(["draft", "waiting_for_you", "approved", "approved_not_sent", "sending", "sent", "failed"]));
+  const cards = (
+    <>
+      {shownMessages.map((m) => <MessageCard key={m.id} m={m} role={role} dryRun={dryRun} reload={reload} />)}
+      {shownLetters.map((l) => <LetterCard key={l.id} l={l} role={role} dryRun={dryRun} reload={reload} />)}
+    </>
+  );
+  const sheet = opened.sheet;
+  if (opened.lead && (!sheet || (asLead && !sheetOpen))) {
+    return (
+      <LeadSheet h={{ ...opened, lead: opened.lead }} role={role} back={back} backLabel={backLabel} reload={reload} openSheet={sheet ? () => setSheetOpen(true) : null}>
+        {cards}
+        <Viewings h={opened} reload={reload} />
+      </LeadSheet>
+    );
+  }
+  if (!sheet || opened.price === null) return <main className="wrap"><button type="button" className="link" onClick={back}>{backLabel}</button><p className="lede">That house could not be found.</p></main>;
+  const h: House = { ...opened, sheet, price: opened.price, priceKind: opened.priceKind ?? "" };
   const play = h.sheet.plays.find((p) => p.name === h.sheet.best) ?? h.sheet.plays[0];
   const act = async (work: () => Promise<{ ok: boolean; status: number; body: { reason?: string } }>, fail?: string) => {
     setBusy(true); setSaid("");
@@ -353,13 +337,10 @@ function DealSheet({ id, role, dryRun, back, changed }: { id: string; role: Role
     return r.ok;
   };
   const draft = (kind: string) => act(() => api("POST", `houses/${id}/messages`, { kind }));
-  const decide = (decision: "interested" | "pass") => act(() => api("POST", `houses/${id}/decision`, { decision, ...(decision === "pass" ? { reason } : {}) }), "A pass needs a reason. Say why in a few words.");
-  const live = (statuses: string[]) => (x: { status: string }) => statuses.includes(x.status);
-  const shownMessages = detail.messages.filter(live(["draft", "waiting_for_you", "approved", "approved_not_sent", "sending", "sent", "failed"]));
-  const shownLetters = detail.letters.filter(live(["draft", "waiting_for_you", "approved", "approved_not_sent", "sending", "sent", "failed"]));
+  const decide = (decision: "interested" | "pass", reason?: string) => act(() => api("POST", `houses/${id}/decision`, { decision, ...(decision === "pass" ? { reason } : {}) }), "A pass needs a reason. Say why in a few words.");
   return (
     <main className="wrap">
-      <button type="button" className="link" onClick={back}>All houses</button>
+      <button type="button" className="link" onClick={sheetOpen ? () => setSheetOpen(false) : back}>{sheetOpen ? "Back to the lead" : backLabel}</button>
       <div className="card" style={{ marginTop: 12 }}>
         <div className="head">
           <div>
@@ -369,7 +350,7 @@ function DealSheet({ id, role, dryRun, back, changed }: { id: string; role: Role
           </div>
           <div style={{ textAlign: "right" }}><div className="price" style={{ fontSize: 30 }}>{gbp(h.price)}</div><div className="small">{h.priceKind}</div></div>
         </div>
-        <Ratings sheet={h.sheet} />
+        <Ratings sell={h.sheet.sell_rating} profit={h.sheet.profit_rating} />
         {h.market === "off" && <p className="note sec">This house is not for sale. The price is our valuation of it today, not an asking price. The only way to reach the owner is a letter.</p>}
         <div className="sec">
           <p className="label">{h.market === "on" ? "Write to the estate agent" : "Write to the owner"}</p>
@@ -384,34 +365,11 @@ function DealSheet({ id, role, dryRun, back, changed }: { id: string; role: Role
           </div>
           <p className="small" style={{ marginTop: 8 }}>{h.market === "on" ? "Each one opens a draft for you to read and change. Nothing is sent without your yes." : "By post only. It opens a draft for you to read and change. Nothing is posted without your yes."}</p>
         </div>
-        {role === "client" && (
-          <div className="sec rule">
-            <p className="label">{passing ? "Pass on this house" : "Your decision"}</p>
-            {passing ? (
-              <>
-                <label className="flabel" htmlFor="pass-reason">Why? It goes back to whoever makes your list, so the next one is better.</label>
-                <textarea id="pass-reason" className={`field${said ? " bad" : ""}`} rows={3} value={reason} onChange={(e) => setReason(e.target.value.slice(0, 1000))} />
-                <div className="row" style={{ marginTop: 14 }}>
-                  <button type="button" className="pill k" disabled={busy || !reason.trim()} onClick={async () => { if (await decide("pass")) { setPassing(false); setReason(""); } }}>Pass on this house</button>
-                  <button type="button" className="pill" onClick={() => { setPassing(false); setSaid(""); }}>Cancel</button>
-                </div>
-                <p className="small" style={{ marginTop: 10 }}>Anything drafted for this house is set aside and nothing is sent for it. You can change your mind later.</p>
-              </>
-            ) : (
-              <>
-                <div className="row" style={{ marginTop: 8 }}>
-                  <button type="button" className={`pill${h.decision?.decision === "interested" ? " k" : ""}`} disabled={busy} onClick={() => decide("interested")}>Interested</button>
-                  <button type="button" className={`pill${h.decision?.decision === "pass" ? " k" : ""}`} disabled={busy} onClick={() => setPassing(true)}>Pass</button>
-                </div>
-                {h.decision && <p className={`state ${h.decision.decision === "interested" ? "done" : "idle"}`} style={{ marginTop: 10 }}>{h.decision.decision === "interested" ? "You marked this house as interested." : `You passed on this house: ${h.decision.reason ?? ""}`}</p>}
-              </>
-            )}
-          </div>
-        )}
+        {role === "client" && <YourDecision decision={h.decision} busy={busy} bad={said !== ""} decide={decide} cancel={() => setSaid("")} />}
         {said && <p role="alert" className="state failed" style={{ marginTop: 10 }}>{said}</p>}
       </div>
 
-      <Viewings h={h} reload={async () => { await load(); changed(); }} />
+      <Viewings h={h} reload={reload} />
 
       {h.sheet.why && h.sheet.why.length > 0 && (
         <div className="card" style={{ marginTop: 12 }}>
@@ -428,8 +386,7 @@ function DealSheet({ id, role, dryRun, back, changed }: { id: string; role: Role
         </div>
       )}
 
-      {shownMessages.map((m) => <MessageCard key={m.id} m={m} role={role} dryRun={dryRun} reload={async () => { await load(); changed(); }} />)}
-      {shownLetters.map((l) => <LetterCard key={l.id} l={l} role={role} dryRun={dryRun} reload={async () => { await load(); changed(); }} />)}
+      {cards}
 
       {h.market === "on" && (
         <div className="card" style={{ marginTop: 12 }}>
@@ -475,27 +432,39 @@ function DealSheet({ id, role, dryRun, back, changed }: { id: string; role: Role
 
 const FILTERS = [["all", "All"], ["on", "On the market"], ["off", "Not on the market"], ["interested", "Interested"], ["pass", "Passed"]] as const;
 
-/** `initialHouse`: a house to open straight away (from ?house= in the address), so a deal sheet can be linked to. */
-export function PropertyRoom({ role, who, initialHouse = null }: { role: Role; who: string; initialHouse?: string | null }) {
+/**
+ * `initialHouse`: a house or a lead to open straight away (from ?house= in the address), so one can be linked to.
+ * The room opens on the leads when there are any; the short list (the houses with a full costed sheet) is one press away.
+ */
+export function PropertyRoom({ role, who, initialHouse = null, shortList = false, initialBatch = null }: { role: Role; who: string; initialHouse?: string | null; shortList?: boolean; initialBatch?: string | null }) {
   const [listing, setListing] = useState<Listing | null>(null);
+  const [counts, setCounts] = useState<LeadCounts | null>(null);
   const [problem, setProblem] = useState("");
   const [filter, setFilter] = useState<(typeof FILTERS)[number][0]>("all");
   const [openId, setOpenId] = useState<string | null>(initialHouse && /^[0-9a-f-]{36}$/i.test(initialHouse) ? initialHouse : null);
+  // Which of the two lists is shown, once the client has chosen; until then, the leads if there are any.
+  const [chosen, setChosen] = useState<"leads" | "short" | null>(shortList ? "short" : null);
   const [all, setAll] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   // When the list was last read: what counts as "coming up" is judged against this, not against the clock on each draw.
   const [asOf, setAsOf] = useState(0);
   const fetchList = useCallback(() => api<Listing>("GET", "houses"), []);
+  // A runner from before there were leads answers 404 here: the room then has its short list and nothing else.
+  const fetchCounts = useCallback(() => api<{ counts: LeadCounts }>("GET", "leads/counts"), []);
   const apply = useCallback((r: Awaited<ReturnType<typeof fetchList>>) => {
     if (r.ok) { setListing(r.body); setAsOf(Date.now()); setProblem(""); }
     else setProblem(r.status === 401 ? "You are signed out. Sign in again." : r.status === 404 ? "There is no Property room here." : "Your houses could not be loaded just now. Try again in a moment.");
   }, []);
-  const load = useCallback(async () => apply(await fetchList()), [apply, fetchList]);
+  const load = useCallback(async () => {
+    const [list, leads] = await Promise.all([fetchList(), fetchCounts()]);
+    apply(list);
+    if (leads.ok) setCounts(leads.body.counts);
+  }, [apply, fetchList, fetchCounts]);
   useEffect(() => {
     let live = true;
-    void fetchList().then((r) => { if (live) apply(r); });
+    void Promise.all([fetchList(), fetchCounts()]).then(([list, leads]) => { if (live) { apply(list); if (leads.ok) setCounts(leads.body.counts); } });
     return () => { live = false; };
-  }, [apply, fetchList]);
+  }, [apply, fetchList, fetchCounts]);
   const dryRun = listing?.mode !== "live";
   const bar = (
     <header className="bar">
@@ -503,15 +472,58 @@ export function PropertyRoom({ role, who, initialHouse = null }: { role: Role; w
       <div className="who"><span className="name">{who}</span>{listing && <><span className={`state ${dryRun ? "waiting" : "done"}`}>{dryRun ? "Dry run: nothing is sent" : "Sending is on"}</span></>}</div>
     </header>
   );
-  if (openId) return <div className="prop">{bar}<DealSheet id={openId} role={role} dryRun={dryRun} back={() => setOpenId(null)} changed={() => void load()} /></div>;
   const houses = listing?.houses ?? [];
+  const leads = counts ? counts.total + counts.offList : 0;
+  const view: "leads" | "short" = leads === 0 ? "short" : (chosen ?? "leads");
+  if (openId) return <div className="prop">{bar}<DealSheet key={openId} id={openId} role={role} dryRun={dryRun} asLead={chosen !== "short"} back={() => setOpenId(null)} changed={() => void load()} /></div>;
   const match = (h: House) => filter === "all" || (filter === "on" || filter === "off" ? h.market === filter : h.decision?.decision === filter);
-  const count = (f: string) => houses.filter((h) => f === "all" || (f === "on" || f === "off" ? h.market === f : h.decision?.decision === f)).length;
+  const countOf = (f: string) => houses.filter((h) => f === "all" || (f === "on" || f === "off" ? h.market === f : h.decision?.decision === f)).length;
   const shown = houses.filter(match);
   const groups: [string, House[]][] = [["On the market", shown.filter((h) => h.market === "on")], ["Not on the market", shown.filter((h) => h.market === "off")]];
   const limit = all ? Infinity : 8;
-  // Viewings that are booked and still to come, soonest first, whatever the filter shows.
-  const comingUp = houses.flatMap((h) => (h.viewings ?? []).filter((v) => v.status === "booked" && new Date(v.at).getTime() >= asOf).map((v) => ({ h, v }))).sort((a, b) => a.v.at.localeCompare(b.v.at));
+  // Viewings that are booked and still to come, soonest first, whatever the filter shows: of every house and lead when the runner says, else of the short list.
+  const fromHouses = houses.flatMap((h) => (h.viewings ?? []).filter((v) => v.status === "booked" && new Date(v.at).getTime() >= asOf).map((v) => ({ id: v.id, propertyId: h.id, at: v.at, how: v.how as string, address: h.address, postcode: h.postcode }))).sort((a, b) => a.at.localeCompare(b.at));
+  const comingUp = listing?.comingUp ?? { total: fromHouses.length, viewings: fromHouses.slice(0, 5) };
+  const links = <p className="small" style={{ marginTop: 18 }}><a className="link" href="/house/property/templates">Your wording</a> · <a className="link" href="/house/property/settings">Settings</a> · <a className="link" href="/house/property/summary">Weekly summaries</a></p>;
+  const ratingsNote = listing?.ratingsNote && (
+    <div style={{ marginTop: 8 }}>
+      <button type="button" className="link" aria-expanded={noteOpen} aria-controls="ratings-note" onClick={() => setNoteOpen(!noteOpen)}>What the ratings mean</button>
+      {noteOpen && <p id="ratings-note" className="small" style={{ marginTop: 6, maxWidth: "70ch", color: "var(--muted)" }}>{listing.ratingsNote}</p>}
+    </div>
+  );
+  const upcoming = comingUp.viewings.length > 0 && (
+    <div className="card" style={{ marginTop: 16 }}>
+      <p className="label">Coming up</p>
+      <table style={{ marginTop: 4 }}><tbody>
+        {comingUp.viewings.slice(0, 5).map((v) => (
+          <tr key={v.id}><td>{viewingTime(v.at)}<div className="small"><button type="button" className="link" style={{ fontWeight: 400, textAlign: "left" }} onClick={() => setOpenId(v.propertyId)}>{v.address}, {v.postcode}</button> · {(HOW[v.how] ?? v.how).toLowerCase()}</div></td></tr>
+        ))}
+      </tbody></table>
+      {comingUp.total > 5 && <p className="small" style={{ marginTop: 8 }}>And {comingUp.total - 5} more.</p>}
+    </div>
+  );
+  // The two lists, when the room has both: the leads, and the short list of houses with a full costed sheet.
+  const lists = leads > 0 && houses.length > 0 && (
+    <div className="filters">
+      <button type="button" className={`pill s${view === "leads" ? " k" : ""}`} aria-pressed={view === "leads"} onClick={() => setChosen("leads")}>Leads {count(counts?.total ?? 0)}</button>
+      <button type="button" className={`pill s${view === "short" ? " k" : ""}`} aria-pressed={view === "short"} onClick={() => setChosen("short")}>Short list with full sheets {count(houses.length)}</button>
+    </div>
+  );
+  if (view === "leads" && counts && listing && !problem) {
+    return (
+      <div className="prop">
+        {bar}
+        <main className="wrap">
+          <h1>Your leads.</h1>
+          <p className="lede">{count(counts.total)} houses in your area, every one rated. {count(counts.markets.on)} are for sale; {count(counts.markets.off)} are not, and for those a letter goes to the owner only on your say. The best are first.</p>
+          {ratingsNote}
+          {lists}
+          <Leads role={role} counts={counts} open={setOpenId} changed={() => void load()} afterBoard={upcoming} initialBatch={initialBatch && /^[0-9a-f-]{36}$/i.test(initialBatch) ? initialBatch : null} />
+          {links}
+        </main>
+      </div>
+    );
+  }
   return (
     <div className="prop">
       {bar}
@@ -519,25 +531,11 @@ export function PropertyRoom({ role, who, initialHouse = null }: { role: Role; w
         <h1>Your houses.</h1>
         {problem ? <p className="lede" role="alert">{problem}</p> : !listing ? <p className="lede">Loading your houses…</p> : houses.length === 0 ? <p className="lede">No houses have been added to your room yet.</p> : (
           <>
-            <p className="lede">{houses.length} houses that work on your numbers. {count("on")} are on the market; {count("off")} are not, and for those a letter goes to the owner only on your say.</p>
-            {listing.ratingsNote && (
-              <div style={{ marginTop: 8 }}>
-                <button type="button" className="link" aria-expanded={noteOpen} aria-controls="ratings-note" onClick={() => setNoteOpen(!noteOpen)}>What the ratings mean</button>
-                {noteOpen && <p id="ratings-note" className="small" style={{ marginTop: 6, maxWidth: "70ch", color: "var(--muted)" }}>{listing.ratingsNote}</p>}
-              </div>
-            )}
-            {comingUp.length > 0 && (
-              <div className="card" style={{ marginTop: 16 }}>
-                <p className="label">Coming up</p>
-                <table style={{ marginTop: 4 }}><tbody>
-                  {comingUp.slice(0, 5).map(({ h, v }) => (
-                    <tr key={v.id}><td>{viewingTime(v.at)}<div className="small"><button type="button" className="link" style={{ fontWeight: 400, textAlign: "left" }} onClick={() => setOpenId(h.id)}>{h.address}, {h.postcode}</button> · {(HOW[v.how] ?? v.how).toLowerCase()}</div></td></tr>
-                  ))}
-                </tbody></table>
-                {comingUp.length > 5 && <p className="small" style={{ marginTop: 8 }}>And {comingUp.length - 5} more.</p>}
-              </div>
-            )}
-            <div className="filters">{FILTERS.map(([id, label]) => <button key={id} type="button" className={`pill s${filter === id ? " k" : ""}`} onClick={() => setFilter(id)}>{label} {count(id)}</button>)}</div>
+            <p className="lede">{houses.length} houses that work on your numbers. {countOf("on")} are on the market; {countOf("off")} are not, and for those a letter goes to the owner only on your say.</p>
+            {ratingsNote}
+            {lists}
+            {upcoming}
+            <div className="filters">{FILTERS.map(([id, label]) => <button key={id} type="button" className={`pill s${filter === id ? " k" : ""}`} onClick={() => setFilter(id)}>{label} {countOf(id)}</button>)}</div>
             {groups.filter(([, list]) => list.length > 0).map(([label, list]) => (
               <div key={label}>
                 <p className="label" style={{ marginTop: 22 }}>{label}</p>
@@ -545,7 +543,7 @@ export function PropertyRoom({ role, who, initialHouse = null }: { role: Role; w
               </div>
             ))}
             {!all && groups.some(([, list]) => list.length > 8) && <p className="small" style={{ marginTop: 18 }}>Showing the first 8 of each. <button type="button" className="link" onClick={() => setAll(true)}>Show all</button></p>}
-            <p className="small" style={{ marginTop: 18 }}><a className="link" href="/house/property/templates">Your wording</a> · <a className="link" href="/house/property/settings">Settings</a> · <a className="link" href="/house/property/summary">Weekly summaries</a></p>
+            {links}
           </>
         )}
       </main>

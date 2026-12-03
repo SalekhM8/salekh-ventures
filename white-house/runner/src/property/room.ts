@@ -59,6 +59,9 @@ export interface HouseView {
   viewings: ViewingView[];
 }
 
+/** The next few viewings that are booked and still to come, and how many there are in all. */
+export interface ComingUp { total: number; viewings: { id: string; propertyId: string; at: string; how: string; address: string; postcode: string }[] }
+
 export interface DecisionView { decision: "interested" | "pass"; reason: string | null; at: string }
 
 /**
@@ -161,7 +164,7 @@ export function createProperty(deps: PropertyDeps) {
    * Every house on the short list (those with a full sheet), in the list's own order within each tier, with where the
    * room stands: the mode, the mailbox, the post, the wording. The leads are read a page at a time, by `leads.list`.
    */
-  async function houses(): Promise<Answer<{ houses: HouseView[]; ratingsNote: string | null; mode: string; mailbox: { connected: boolean; address: string | null }; post: { connected: boolean }; letterWording: { supplied: boolean } }>> {
+  async function houses(): Promise<Answer<{ houses: HouseView[]; comingUp: ComingUp; ratingsNote: string | null; mode: string; mailbox: { connected: boolean; address: string | null }; post: { connected: boolean }; letterWording: { supplied: boolean } }>> {
     const e = await enter();
     if (!e.ok) return e.answer;
     await messages.sync();
@@ -175,9 +178,15 @@ export function createProperty(deps: PropertyDeps) {
       for (const d of decided.rows) latest.set(d.property_id, { decision: d.decision, reason: d.reason ?? null, at: (d.created_at as Date).toISOString() });
       const open = await openItems(t, e.floor.businessId);
       const viewed = await viewingsByHouse(t, e.floor.businessId);
+      // The viewings still to come, soonest first, whichever house or lead each is for.
+      const ahead = (await t.query(
+        `select v.property_viewing_id, v.property_id, v.viewing_at, v.how, p.address, p.postcode, count(*) over ()::int as total
+           from property_viewings v join properties p on p.property_id = v.property_id
+          where v.business_id = $1 and v.status = 'booked' and v.viewing_at >= $2 order by v.viewing_at, v.property_viewing_id limit 5`, [e.floor.businessId, deps.clock()])).rows;
       return {
         status: 200 as const,
         houses: rows.map((r) => viewHouse(r, latest.get(r.property_id) ?? null, open.get(r.property_id) ?? [], viewed.get(r.property_id) ?? [])),
+        comingUp: { total: Number(ahead[0]?.total ?? 0), viewings: ahead.map((v) => ({ id: v.property_viewing_id, propertyId: v.property_id, at: (v.viewing_at as Date).toISOString(), how: v.how, address: v.address, postcode: v.postcode })) },
         ratingsNote: (((await readCurrent(t, { businessId: e.floor.businessId, kind: "setting", key: RATINGS_NOTE_KEY }))?.value as { note?: string | null } | undefined)?.note) ?? null,
         mode: deps.mode,
         mailbox: { connected: deps.mailbox !== null, address: deps.mailbox?.address ?? null },

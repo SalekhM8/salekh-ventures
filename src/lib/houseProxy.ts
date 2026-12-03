@@ -11,7 +11,7 @@
      the owner, on the owner's own tenant   the house's routes, as before
      the owner, on a client's tenant        read everything there; import the list; the letter wording; prepare
                                             drafts; the kill switch. Not the client's own decisions or approvals
-     a client                               their Property room, answers to their own approvals, their summaries
+     a client                               their Property room and its leads, answers to their own approvals, their summaries
                                             and outputs, their own settings, and stopping everything. Nothing else
 
    Nothing of Next is used here, so it can be tested alone, with a faked fetch. */
@@ -50,6 +50,13 @@ const OWNER_HOUSE: Rule[] = [
 /** What both the client and the owner may do in a client's Property room. */
 const PROPERTY_SHARED: Rule[] = [
   rule("GET", "v1/property/houses"),
+  // The leads: a page at a time, and the counts for the board. Read by both.
+  rule("GET", "v1/property/leads"),
+  rule("GET", "v1/property/leads/counts"),
+  // Letters prepared together: either may prepare a batch and read it. The one yes is the client's alone (below).
+  rule("GET", "v1/property/letter-batches"),
+  rule("POST", "v1/property/letter-batches"),
+  rule("GET", `v1/property/letter-batches/${ID}`),
   rule("GET", `v1/property/houses/${ID}`),
   rule("POST", `v1/property/houses/${ID}/(agent|messages|letters|viewings)`),
   // A viewing is a record, not a yes: written down, and marked done or cancelled, by either.
@@ -73,6 +80,7 @@ const CLIENT_ONLY: Rule[] = [
   rule("POST", `v1/property/houses/${ID}/decision`),
   rule("POST", `v1/property/messages/${ID}/decision`),
   rule("POST", `v1/property/letters/${ID}/decision`),
+  rule("POST", `v1/property/letter-batches/${ID}/decision`),
   rule("POST", `v1/approvals/${ID}`),
   // The words that go out in the client's name are the client's to change.
   rule("POST", `v1/property/templates/${KIND}`),
@@ -99,6 +107,14 @@ const IMPORT = "v1/property/import";
 const MAX_BODY = 64 * 1024;
 const MAX_IMPORT_BODY = 1024 * 1024;
 const VERSION = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$/;
+const LEADS = "v1/property/leads";
+/** Preparing a batch of letters, or giving its one yes, is many letters' worth of work: it is given longer. */
+const BATCH = /^v1\/property\/letter-batches(\/[0-9a-f-]{36}\/decision)?$/;
+/** The filters and the page of the leads list: the only query passed on besides the import's version, each held to its own shape. */
+const LEADS_QUERY: Record<string, RegExp> = {
+  market: /^(on|off)$/, sell: /^[1-5]$/, profit: /^[1-5]$/, sell_is: /^[1-5]$/, profit_is: /^[1-5]$/, decided: /^(interested|pass|undecided)$/, list: /^(on|off)$/,
+  page: /^\d{1,6}$/, per: /^\d{1,3}$/, council: /^[\p{L}\p{N} .,'&()-]{1,80}$/u, next: /^[A-Za-z ]{1,60}$/, q: /^[\p{L}\p{N} .,'&()/-]{1,80}$/u,
+};
 
 function rulesFor(identity: Identity, env: Env): Rule[] {
   // Signed up and not approved: nothing at all. No path is theirs, so no runner is ever asked anything for them.
@@ -172,6 +188,16 @@ export async function proxyHouse(input: ProxyInput): Promise<Response> {
       query = `?version=${encodeURIComponent(version)}`;
     }
   }
+  if (joined === LEADS) {
+    const asked = new URL(request.url).searchParams;
+    const kept = new URLSearchParams();
+    for (const [name, value] of asked) {
+      // A name that is not a filter, a value that is not its shape, or the same name twice: not passed on at all.
+      if (!LEADS_QUERY[name]?.test(value) || kept.has(name)) return NOT_FOUND();
+      kept.set(name, value);
+    }
+    if ([...kept].length > 0) query = `?${kept.toString()}`;
+  }
 
   let body: ArrayBuffer | undefined;
   if (method === "POST") {
@@ -196,7 +222,7 @@ export async function proxyHouse(input: ProxyInput): Promise<Response> {
       headers: { authorization: `Bearer ${runner.token}`, "content-type": "application/json", ...(identity.member ? { "x-wh-member": identity.member } : {}) },
       body,
       cache: "no-store",
-      signal: AbortSignal.timeout(joined === IMPORT ? 30_000 : 8000),
+      signal: AbortSignal.timeout(joined === IMPORT || (method === "POST" && BATCH.test(joined)) ? 30_000 : 8000),
     });
     // A letter's PDF is passed through byte for byte. Everything else from a runner is JSON.
     const pdf = (res.headers.get("content-type") ?? "").startsWith("application/pdf");
