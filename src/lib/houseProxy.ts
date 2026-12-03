@@ -55,6 +55,12 @@ const PROPERTY_SHARED: Rule[] = [
   rule("GET", "v1/property/leads/counts"),
   // Where each house the client has done something about now stands. A read, by both.
   rule("GET", "v1/property/pipeline"),
+  // The Inbox: every conversation; a reply written down, corrected, taken away, or dealt with; the client's note on a house.
+  // The runner holds each to who may: the client, or the owner for them.
+  rule("GET", "v1/property/inbox"),
+  rule("POST", `v1/property/houses/${ID}/(replies|dealt-with|note)`),
+  rule("POST", `v1/property/replies/${ID}`),
+  rule("POST", `v1/property/replies/${ID}/remove`),
   // Letters prepared together: either may prepare a batch and read it. The one yes is the client's alone (below).
   rule("GET", "v1/property/letter-batches"),
   rule("POST", "v1/property/letter-batches"),
@@ -100,6 +106,8 @@ const OWNER_ON_CLIENT: Rule[] = [
   rule("POST", "v1/property/import"),
   rule("GET", "v1/property/decisions"),
   rule("POST", "v1/property/letter-wording"),
+  // The client's area, shown beside the wordmark.
+  rule("POST", "v1/property/area"),
   rule("POST", "v1/kill-switch"),
   rule("GET", `v1/rooms/${ROOM}/approvals`),
   rule("POST", `v1/rooms/${ROOM}/run`),
@@ -114,7 +122,7 @@ const LEADS = "v1/property/leads";
 const BATCH = /^v1\/property\/letter-batches(\/[0-9a-f-]{36}\/decision)?$/;
 /** The filters and the page of the leads list: the only query passed on besides the import's version, each held to its own shape. */
 const LEADS_QUERY: Record<string, RegExp> = {
-  market: /^(on|off)$/, sell: /^[1-5]$/, profit: /^[1-5]$/, sell_is: /^[1-5]$/, profit_is: /^[1-5]$/, decided: /^(interested|pass|undecided)$/, list: /^(on|off)$/,
+  market: /^(on|off)$/, sell: /^[1-5]$/, profit: /^[1-5]$/, sell_is: /^[1-5]$/, profit_is: /^[1-5]$/, decided: /^(interested|pass|undecided)$/, list: /^(on|off)$/, ready: /^letter$/, sort: /^(rank|room|value)$/,
   page: /^\d{1,6}$/, per: /^\d{1,3}$/, council: /^[\p{L}\p{N} .,'&()-]{1,80}$/u, next: /^[A-Za-z ]{1,60}$/, q: /^[\p{L}\p{N} .,'&()/-]{1,80}$/u,
 };
 

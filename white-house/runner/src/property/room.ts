@@ -10,6 +10,7 @@ import {
 import { parseList, storeList, type ImportCounts } from "./import.js";
 import { createAuto } from "./auto.js";
 import { createBatches } from "./batches.js";
+import { createInbox, needsReply, noteOf, repliesOf, type NoteView, type ReplyView } from "./inbox.js";
 import { createLeads, type Lead } from "./leads.js";
 import { createLetters, LETTER_ACTION, privacyWording, setAsideLetters, type LetterView } from "./letters.js";
 import { createNotices } from "./notices.js";
@@ -87,6 +88,9 @@ const MAX_REASON = 1000;
 /** A line from the list's maker saying what the two ratings mean. Kept as a setting, shown once above the houses. */
 const RATINGS_NOTE_KEY = "property.ratings_note";
 const MAX_RATINGS_NOTE = 1200;
+/** The client's area, as the owner wrote it ("North West"): the small word beside the wordmark. Kept as a setting. Unset: nothing is shown. */
+const AREA_KEY = "property.room_area";
+const MAX_AREA = 40;
 const WEEKLY_TITLE_PREFIX = "Weekly summary";
 
 export function createProperty(deps: PropertyDeps) {
@@ -114,6 +118,8 @@ export function createProperty(deps: PropertyDeps) {
   const batches = createBatches(deps, { enter, letters });
   // Where each house the client has done something about now stands. Read only.
   const pipeline = createPipeline(deps, { enter });
+  // The conversations, the replies the client writes down, and the client's own note on a house.
+  const inbox = createInbox(deps, { enter });
 
   // ---- the list ----
 
@@ -167,7 +173,7 @@ export function createProperty(deps: PropertyDeps) {
    * Every house on the short list (those with a full sheet), in the list's own order within each tier, with where the
    * room stands: the mode, the mailbox, the post, the wording. The leads are read a page at a time, by `leads.list`.
    */
-  async function houses(): Promise<Answer<{ houses: HouseView[]; comingUp: ComingUp; ratingsNote: string | null; mode: string; mailbox: { connected: boolean; address: string | null }; post: { connected: boolean }; letterWording: { supplied: boolean } }>> {
+  async function houses(): Promise<Answer<{ houses: HouseView[]; comingUp: ComingUp; ratingsNote: string | null; area: string | null; mode: string; mailbox: { connected: boolean; address: string | null }; post: { connected: boolean }; letterWording: { supplied: boolean } }>> {
     const e = await enter();
     if (!e.ok) return e.answer;
     await messages.sync();
@@ -191,6 +197,7 @@ export function createProperty(deps: PropertyDeps) {
         houses: rows.map((r) => viewHouse(r, latest.get(r.property_id) ?? null, open.get(r.property_id) ?? [], viewed.get(r.property_id) ?? [])),
         comingUp: { total: Number(ahead[0]?.total ?? 0), viewings: ahead.map((v) => ({ id: v.property_viewing_id, propertyId: v.property_id, at: (v.viewing_at as Date).toISOString(), how: v.how, address: v.address, postcode: v.postcode })) },
         ratingsNote: (((await readCurrent(t, { businessId: e.floor.businessId, kind: "setting", key: RATINGS_NOTE_KEY }))?.value as { note?: string | null } | undefined)?.note) ?? null,
+        area: (((await readCurrent(t, { businessId: e.floor.businessId, kind: "setting", key: AREA_KEY }))?.value as { area?: string | null } | undefined)?.area) ?? null,
         mode: deps.mode,
         mailbox: { connected: deps.mailbox !== null, address: deps.mailbox?.address ?? null },
         post: { connected: letters.postConnected },
@@ -200,7 +207,7 @@ export function createProperty(deps: PropertyDeps) {
   }
 
   /** One house: its sheet, every decision on it, its viewings, and every email and letter drafted for it. Personal data, on purpose. */
-  async function house(id: string): Promise<Answer<{ house: HouseView; decisions: DecisionView[]; messages: MessageView[]; letters: LetterView[] }>> {
+  async function house(id: string): Promise<Answer<{ house: HouseView; decisions: DecisionView[]; messages: MessageView[]; letters: LetterView[]; replies: ReplyView[]; needsReply: boolean; note: NoteView | null }>> {
     const e = await enter();
     if (!e.ok) return e.answer;
     if (!isUuid(id)) return { status: 404 };
@@ -214,7 +221,11 @@ export function createProperty(deps: PropertyDeps) {
       const open = (await openItems(t, e.floor.businessId)).get(id) ?? [];
       const supplied = (await privacyWording(t, e.floor.businessId)) !== null;
       const viewed = (await viewingsByHouse(t, e.floor.businessId)).get(id) ?? [];
-      return { status: 200 as const, house: viewHouse(row, decisions[0] ?? null, open, viewed), decisions, messages: await messages.list(t, id), letters: await letters.list(t, id, supplied) };
+      return {
+        status: 200 as const, house: viewHouse(row, decisions[0] ?? null, open, viewed), decisions, messages: await messages.list(t, id), letters: await letters.list(t, id, supplied),
+        // What came back about it, as the client wrote it down, and the client's own note. Shown on this house's sheet and in the inbox, and nowhere else.
+        replies: await repliesOf(t, id, e.actor), needsReply: await needsReply(t, id), note: await noteOf(t, id),
+      };
     });
   }
 
@@ -346,6 +357,21 @@ export function createProperty(deps: PropertyDeps) {
     return { status: 200, ok: true, supplied: true };
   }
 
+  /** The client's area, for the small word beside the wordmark. The owner's to set; null takes it away. */
+  async function setArea(body: unknown): Promise<Answer<{ ok: true; area: string | null }>> {
+    const b = typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+    if (Object.keys(b).some((k) => k !== "area") || !("area" in b)) return { status: 422, reason: "give area: a few words, or null to show nothing" };
+    const given = b.area;
+    if (given !== null && (typeof given !== "string" || !given.trim() || given.trim().length > MAX_AREA || /[\r\n<>]/.test(given))) return { status: 422, reason: `area must be a few words, at most ${MAX_AREA} characters, or null` };
+    const area = typeof given === "string" ? given.trim() : null;
+    const e = await enter();
+    if (!e.ok) return e.answer;
+    if (!isOwner(e.actor)) return NOT_PERMITTED;
+    await setConfig(deps.uiDb, { tenantId, businessId: e.floor.businessId, kind: "setting", key: AREA_KEY, value: { area }, memberId: e.actor.memberId, reason: "the client's area, shown beside the wordmark", now: deps.clock() });
+    deps.changed();
+    return { status: 200, ok: true, area };
+  }
+
   // ---- the weekly summary ----
 
   /** The weekly summaries written so far, newest first. Each is read with GET /v1/outputs/:id. */
@@ -417,7 +443,8 @@ export function createProperty(deps: PropertyDeps) {
 
   return {
     floor, importList, houses, house, decide, decisions, setAgent, suppress, setWording, summaries, writeWeekly, decideByApproval, tick, settings, suppressions,
-    importLeads: leads.importLeads, listLeads: leads.list, countLeads: leads.counts, pipeline: pipeline.view,
+    importLeads: leads.importLeads, listLeads: leads.list, countLeads: leads.counts, pipeline: pipeline.view, setArea,
+    inbox: inbox.view, recordReply: inbox.record, correctReply: inbox.correct, removeReply: inbox.remove, dealtWith: inbox.dealtWith, saveNote: inbox.saveNote,
     prepareBatch: batches.prepare, viewBatch: batches.view, listBatches: batches.list, decideBatch: batches.decide,
     saveSettings: guarded(auto.save), confirmTemplate: guarded(templates.confirm),
     createMessage: guarded(messages.create), editMessage: guarded(messages.edit), decideMessage: guarded(messages.decide),

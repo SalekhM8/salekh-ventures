@@ -277,10 +277,40 @@ export interface LeadFilter {
   decided: "interested" | "pass" | "undecided" | null;
   /** false: the leads that are no longer on the list. */
   onList: boolean;
+  /** true: only the leads a letter could be prepared for now (see `readyForLetterSql`). */
+  readyForLetter: boolean;
 }
 
-export const NO_FILTER: LeadFilter = { market: null, minSell: null, minProfit: null, sellIs: null, profitIs: null, council: null, next: null, q: null, decided: null, onList: true };
-const FILTER_KEYS = ["market", "sell", "profit", "sell_is", "profit_is", "council", "next", "q", "decided", "list"] as const;
+export const NO_FILTER: LeadFilter = { market: null, minSell: null, minProfit: null, sellIs: null, profitIs: null, council: null, next: null, q: null, decided: null, onList: true, readyForLetter: false };
+const FILTER_KEYS = ["market", "sell", "profit", "sell_is", "profit_is", "council", "next", "q", "decided", "list", "ready"] as const;
+
+/** The orders the list can be read in. The rank settles every tie, so a page is always the same page. */
+export const SORTS = ["rank", "room", "value"] as const;
+export type LeadSort = (typeof SORTS)[number];
+const ORDER_BY: Record<LeadSort, string> = {
+  // Best first: the list maker's own order.
+  rank: "p.lead_rank, p.address_key",
+  // Most room under the price: houses for sale by the most to pay less the asking price, largest first; the rest after them, best first.
+  room: "p.room desc nulls last, p.lead_rank, p.address_key",
+  // Highest done-up value first; those with no figure after them, best first.
+  value: "p.done_up_value desc nulls last, p.lead_rank, p.address_key",
+};
+
+/** A letter that was set aside for one of these reasons does not count as a letter the house has had. */
+export const NOT_A_LETTER = ["replaced_by_a_newer_draft", "batch_set_aside"];
+/** The latest decision on a lead, as a piece of SQL over `p`. */
+const LATEST_DECISION = "(select d.decision from property_decisions d where d.property_id = p.property_id order by d.created_at desc, d.property_decision_id desc limit 1)";
+/**
+ * A lead a letter can be prepared for now, as SQL over `p`: its house number is known, the client has not passed on
+ * it, it has no letter already (drafted, waiting, approved or posted), and its own address is not on the
+ * do-not-contact list. `reasons` is the parameter that holds NOT_A_LETTER. Letters prepared together are chosen by this.
+ */
+export const readyForLetterSql = (reasons: string): string => `coalesce(p.lead ->> 'num', '') <> ''
+              and coalesce(${LATEST_DECISION}, '') <> 'pass'
+              and not exists (select 1 from property_letters l where l.property_id = p.property_id and not (l.status = 'not_sent' and l.not_sent_reason = any (${reasons}::text[])))
+              -- The house's own address on the do-not-contact list, keyed as postalKey() keys it.
+              and not exists (select 1 from suppressions s where (s.business_id is null or s.business_id = p.business_id) and s.kind = 'postal_address'
+                                 and s.value_key = trim(regexp_replace(lower(p.address || ' ' || p.postcode), '[^a-z0-9]+', ' ', 'g')))`;
 
 /** A filter as it is asked for: by query string, or as the same names in a JSON body. An unknown name or value is refused. */
 export function parseFilter(given: Record<string, unknown>, also: readonly string[] = []): { ok: true; filter: LeadFilter } | { ok: false; reason: string } {
@@ -312,11 +342,11 @@ export function parseFilter(given: Record<string, unknown>, also: readonly strin
   const list = one("list");
   if (list !== null && list !== "on" && list !== "off") return { ok: false, reason: "list must be on or off" };
   f.onList = list !== "off";
+  const ready = one("ready");
+  if (ready !== null && ready !== "letter") return { ok: false, reason: "ready must be letter" };
+  f.readyForLetter = ready === "letter";
   return { ok: true, filter: f };
 }
-
-/** The latest decision on a lead, as a piece of SQL over `p`. */
-const LATEST_DECISION = "(select d.decision from property_decisions d where d.property_id = p.property_id order by d.created_at desc, d.property_decision_id desc limit 1)";
 
 /** The filter as SQL over `properties p`. `params` is added to; the first parameter must already be the floor. */
 export function filterSql(f: LeadFilter, params: unknown[]): string {
@@ -332,6 +362,7 @@ export function filterSql(f: LeadFilter, params: unknown[]): string {
   // As the address key is made: lower case, letters and digits only. So "ab1 2cd", "AB12CD" and "example rd" all find it.
   if (f.q) add("replace(p.address_key, ' ', '') like ?", `%${f.q.toLowerCase().replace(/[^a-z0-9]+/g, "")}%`);
   if (f.decided) add(`coalesce(${LATEST_DECISION}, 'undecided') = ?`, f.decided);
+  if (f.readyForLetter) { params.push(NOT_A_LETTER); where.push(`p.market = 'off' and ${readyForLetterSql(`$${params.length}`)}`); }
   return where.join(" and ");
 }
 
@@ -348,6 +379,11 @@ export interface LeadRowView {
   /** The asking price (or the guide price at auction), for a house that is for sale, and which of the two it is. */
   price: number | null;
   priceKind: string | null;
+  /** The lead's own figures, in whole pounds: the most to pay at the works its photos show; the least and the greatest of the most-to-pay figures by level of works; what it should fetch done up. null where the lead gives none. */
+  mostToPay: number | null;
+  mostToPayLow: number | null;
+  mostToPayHigh: number | null;
+  doneUpValue: number | null;
   next: string;
   rank: number;
   onList: boolean;
@@ -371,14 +407,15 @@ export interface LeadCounts {
   version: { label: string; complete: boolean; at: string } | null;
 }
 
-async function readPage(tx: Tx, businessId: string, f: LeadFilter, page: number, per: number): Promise<{ leads: LeadRowView[]; total: number }> {
+async function readPage(tx: Tx, businessId: string, f: LeadFilter, page: number, per: number, sort: LeadSort = "rank"): Promise<{ leads: LeadRowView[]; total: number }> {
   const params: unknown[] = [businessId];
   const where = filterSql(f, params);
   const total = Number((await tx.query(`select count(*)::int as n from properties p where ${where}`, params)).rows[0].n);
   const rows = (await tx.query(
     `select p.property_id, p.address, p.postcode, p.market, p.price, p.sell_rating, p.profit_rating, p.next_step, p.lead_rank, p.on_list, (p.sheet is not null) as has_sheet,
+            p.most_to_pay, p.most_to_pay_low, p.most_to_pay_high, p.done_up_value,
             p.lead ->> 'type' as type, (p.lead ->> 'fa')::float as fa, p.lead ->> 'price_kind' as lead_price_kind, ${LATEST_DECISION} as decision
-       from properties p where ${where} order by p.lead_rank, p.address_key limit $${params.length + 1} offset $${params.length + 2}`, [...params, per, (page - 1) * per])).rows;
+       from properties p where ${where} order by ${ORDER_BY[sort]} limit $${params.length + 1} offset $${params.length + 2}`, [...params, per, (page - 1) * per])).rows;
   const ids = rows.map((r) => r.property_id as string);
   const open = new Map<string, LeadRowView["open"]>();
   const add = (id: string, item: LeadRowView["open"][number]) => open.set(id, [...(open.get(id) ?? []), item]);
@@ -392,7 +429,8 @@ async function readPage(tx: Tx, businessId: string, f: LeadFilter, page: number,
     total,
     leads: rows.map((r): LeadRowView => ({
       id: r.property_id, address: r.address, postcode: r.postcode, market: r.market, sellRating: Number(r.sell_rating), profitRating: Number(r.profit_rating),
-      type: r.type ?? null, floorArea: r.fa === null ? null : Number(r.fa), price: r.price === null ? null : Number(r.price), priceKind: r.price === null ? null : (r.lead_price_kind ?? "asking"), next: r.next_step, rank: Number(r.lead_rank),
+      type: r.type ?? null, floorArea: r.fa === null ? null : Number(r.fa), price: r.price === null ? null : Number(r.price), priceKind: r.price === null ? null : (r.lead_price_kind ?? "asking"),
+      mostToPay: r.most_to_pay ?? null, mostToPayLow: r.most_to_pay_low ?? null, mostToPayHigh: r.most_to_pay_high ?? null, doneUpValue: r.done_up_value ?? null, next: r.next_step, rank: Number(r.lead_rank),
       onList: r.on_list === true, hasSheet: r.has_sheet === true, decision: r.decision ?? null, open: open.get(r.property_id) ?? [],
     })),
   };
@@ -460,7 +498,7 @@ export function createLeads(deps: PropertyDeps, room: { enter: () => Promise<Ent
 
   /** One page of leads in rank order, with the filters asked for. */
   async function list(query: Record<string, unknown>): Promise<Answer<{ leads: LeadRowView[]; total: number; page: number; per: number; pages: number }>> {
-    const parsed = parseFilter(query, ["page", "per"]);
+    const parsed = parseFilter(query, ["page", "per", "sort"]);
     if (!parsed.ok) return { status: 422, reason: parsed.reason };
     const whole = (key: string, fallback: number, max: number): number | null => {
       const v = query[key];
@@ -471,9 +509,12 @@ export function createLeads(deps: PropertyDeps, room: { enter: () => Promise<Ent
     const per = whole("per", DEFAULT_PAGE, MAX_PAGE);
     if (page === null) return { status: 422, reason: "page must be a whole number from 1" };
     if (per === null) return { status: 422, reason: `per must be a whole number from 1 to ${MAX_PAGE}` };
+    const asked = query.sort === undefined || query.sort === null || query.sort === "" ? "rank" : String(query.sort);
+    if (!(SORTS as readonly string[]).includes(asked)) return { status: 422, reason: "sort must be rank, room or value" };
+    const sort = asked as LeadSort;
     const e = await room.enter();
     if (!e.ok) return e.answer;
-    const read = await tx((t) => readPage(t, e.floor.businessId, parsed.filter, page, per));
+    const read = await tx((t) => readPage(t, e.floor.businessId, parsed.filter, page, per, sort));
     return { status: 200, ...read, page, per, pages: Math.max(1, Math.ceil(read.total / per)) };
   }
 

@@ -29,7 +29,7 @@ const NONE = Object.fromEntries(STAGES.map((s) => [s, 0]));
 test("a room where nothing has been done: every place is there, in order, and empty", async () => {
   const r = await room(8);
   const view = await r.pipeline();
-  assert.deepEqual(view.stages.map((s) => s.stage), ["waiting", "interested", "draft", "letter_approved", "email_approved", "viewing_booked", "viewed", "passed"]);
+  assert.deepEqual(view.stages.map((s) => s.stage), ["waiting", "interested", "draft", "letter_approved", "email_approved", "replied", "viewing_booked", "viewed", "passed"]);
   assert.deepEqual([counts(view), view.shown, view.stages.every((s) => s.houses.length === 0)], [NONE, PIPELINE_SHOWN, true]);
 });
 
@@ -61,15 +61,15 @@ test("each house stands in one place, the first that fits; set-aside letters and
   const view = await r.pipeline();
   assert.deepEqual(placed(view), {
     waiting: view.stages[0].houses.map((h) => h.id),
-    interested: [off[0].id], draft: [on[0].id], letter_approved: [off[3].id], email_approved: [on[2].id], viewing_booked: [off[4].id], viewed: [off[5].id], passed: [off[1].id],
+    interested: [off[0].id], draft: [on[0].id], letter_approved: [off[3].id], email_approved: [on[2].id], replied: [], viewing_booked: [off[4].id], viewed: [off[5].id], passed: [off[1].id],
   });
   assert.deepEqual(new Set(view.stages[0].houses.map((h) => h.id)), new Set([on[1].id, off[2].id]));
-  assert.deepEqual(counts(view), { waiting: 2, interested: 1, draft: 1, letter_approved: 1, email_approved: 1, viewing_booked: 1, viewed: 1, passed: 1 });
+  assert.deepEqual(counts(view), { waiting: 2, interested: 1, draft: 1, letter_approved: 1, email_approved: 1, replied: 0, viewing_booked: 1, viewed: 1, passed: 1 });
   const of = (id) => view.stages.flatMap((s) => s.houses).find((h) => h.id === id);
   // What a house carries: its address, whether it is for sale and how, the decision, what is in hand, its viewings. Nothing about a person.
   const { at, ...waiting } = of(off[2].id);
   assert.match(at, /^2026-12-02T10:00:00\.000Z$/);
-  assert.deepEqual(waiting, { id: off[2].id, address: off[2].address, postcode: off[2].postcode, market: "off", priceKind: null, decision: null, items: [{ type: "letter", kind: null, status: "waiting_for_you", batchId: null }], viewings: [] });
+  assert.deepEqual(waiting, { id: off[2].id, address: off[2].address, postcode: off[2].postcode, market: "off", priceKind: null, decision: null, needsReply: false, items: [{ type: "letter", kind: null, status: "waiting_for_you", batchId: null }], viewings: [] });
   assert.deepEqual([of(on[1].id).priceKind, of(on[1].id).items], ["asking", [{ type: "email", kind: "enquire", status: "waiting_for_you", batchId: null }]]);
   assert.deepEqual(of(on[2].id).items, [{ type: "email", kind: "enquire", status: "approved_not_sent", batchId: null }]);
   assert.deepEqual(of(on[0].id).items, [{ type: "email", kind: "enquire", status: "draft", batchId: null }]);

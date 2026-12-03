@@ -14,7 +14,7 @@ const ALL_TABLES = [
   "prospects", "prospect_events", "suppressions", "fetched_pages", "prospect_competitors", "search_coverage", "enquiries",
   "call_outcomes", "followups", "owner_put_backs", "plans", "instructions", "instruction_updates",
   "properties", "property_decisions", "property_messages", "property_letters", "property_templates", "house_accounts", "house_signups", "property_settings", "property_notices",
-  "property_viewings", "property_lead_imports", "property_letter_batches",
+  "property_viewings", "property_lead_imports", "property_letter_batches", "property_replies", "property_notes",
 ];
 
 /** Two tenants, each with rows in every table. */
@@ -94,6 +94,9 @@ async function fill(w) {
   // Leads (0028): a version of the leads list, and a batch of letters prepared together.
   await h.admin.query(`insert into property_lead_imports (tenant_id, business_id, version, leads, calls) values ($1, $2, 'fixture-leads', 1, 1)`, t);
   await h.admin.query(`insert into property_letter_batches (tenant_id, business_id, filter, asked, created_by) values ($1, $2, '{}', 3, $3)`, [...t, w.ownerId]);
+  // The Inbox (0029): a reply the client wrote down, and the client's own note on a house.
+  await h.admin.query(`insert into property_replies (tenant_id, business_id, property_id, received_at, how, from_whom, said, recorded_by) values ($1, $2, $3, '2026-12-01T10:30:00Z', 'phone', 'owner', 'fixture reply', $4)`, [...t, house, w.ownerId]);
+  await h.admin.query(`insert into property_notes (tenant_id, business_id, property_id, note, updated_by) values ($1, $2, $3, 'fixture note', $4)`, [...t, house, w.ownerId]);
 }
 
 before(async () => {
@@ -366,7 +369,7 @@ test("the migration runner applies each file once and notices an edited file", a
   const { migrate } = await import("../dist/migrate.js");
   assert.deepEqual(await migrate({ connectionString: adminUrl() }), []);
   const applied = await rows(h, "select name from schema_migrations order by name");
-  assert.equal(applied.length, 28);
+  assert.equal(applied.length, 29);
   assert.match(applied[0].name, /^0001_/);
   await h.admin.query("update schema_migrations set checksum = 'edited' where name = $1", [applied[7].name]);
   try {

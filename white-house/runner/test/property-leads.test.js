@@ -90,7 +90,7 @@ test("the checks on a call, without a database: what a lead must and must not be
   assert.equal(parseLeads({ version: "v", leads: [road(0, null), road(1, "https://listings.example.test/b")] }).ok, false);
   assert.match(listingKey("fixture lark row zz11zz", "https://listings.example.test/b"), /^fixture lark row zz11zz listing [0-9a-f]{12}$/);
   // The filter: only the names and values it knows.
-  assert.deepEqual(parseFilter({ market: "off", sell: "3", profit_is: "4", q: " Lark " }).filter, { market: "off", minSell: 3, minProfit: null, sellIs: null, profitIs: 4, council: null, next: null, q: "Lark", decided: null, onList: true });
+  assert.deepEqual(parseFilter({ market: "off", sell: "3", profit_is: "4", q: " Lark " }).filter, { market: "off", minSell: 3, minProfit: null, sellIs: null, profitIs: 4, council: null, next: null, q: "Lark", decided: null, onList: true, readyForLetter: false });
   for (const bad of [{ market: "sold" }, { sell: "6" }, { profit: "0" }, { next: "Knock" }, { decided: "maybe" }, { list: "gone" }, { owner: "x" }, { q: "x".repeat(81) }]) assert.equal(parseFilter(bad).ok, false, JSON.stringify(bad));
 });
 
@@ -176,7 +176,7 @@ test("reading: 50 to a page in rank order, at most 200; every filter; and the co
   const first = await r.list();
   assert.deepEqual([first.total, first.page, first.per, first.pages, first.leads.length], [130, 1, 50, 3, 50]);
   assert.deepEqual(first.leads.map((l) => l.rank), Array.from({ length: 50 }, (_, i) => i + 1));
-  assert.deepEqual(first.leads[0], { id: first.leads[0].id, address: "1 Fixture Lark Row", postcode: "ZZ1 1ZZ", market: "off", sellRating: 4, profitRating: 4, type: "terraced", floorArea: 70, price: null, priceKind: null, next: "Send a letter", rank: 1, onList: true, hasSheet: false, decision: null, open: [] });
+  assert.deepEqual(first.leads[0], { id: first.leads[0].id, address: "1 Fixture Lark Row", postcode: "ZZ1 1ZZ", market: "off", sellRating: 4, profitRating: 4, type: "terraced", floorArea: 70, price: null, priceKind: null, mostToPay: null, mostToPayLow: null, mostToPayHigh: null, doneUpValue: null, next: "Send a letter", rank: 1, onList: true, hasSheet: false, decision: null, open: [] });
   assert.deepEqual([first.leads[6].market, first.leads[6].price, first.leads[6].priceKind, first.leads[6].next], ["on", 106000, "asking", "Read the photos"]);
   const third = await r.list("?page=3");
   assert.deepEqual([third.leads.length, third.leads[0].rank, third.leads.at(-1).rank], [30, 101, 130]);

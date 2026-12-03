@@ -5,7 +5,7 @@ import { isUuid, type Tx } from "../control/db.js";
 import { canonicalJson } from "../control/hash.js";
 import type { Member } from "../control/members.js";
 import { API_STATUS, clientName, DRY_RUN_LETTER_NOTE, mayApprove, mayPrepare, roomEvent, type Answer, type PropertyDeps, type Row, type Status } from "./common.js";
-import { filterSql, parseFilter, type LeadFilter } from "./leads.js";
+import { filterSql, NOT_A_LETTER, parseFilter, readyForLetterSql, type LeadFilter } from "./leads.js";
 import {
   BATCH_SET_ASIDE, blockedReason, LETTER_ACTION, lintLetter, OWNER_GREETING, payloadOf, privacyWording, setAsideBatchLetters, setAsideLetters, THE_OWNER, type Letters,
 } from "./letters.js";
@@ -36,7 +36,6 @@ export const MAX_BATCH = 200;
 /** How many letters are shown in full before the yes. */
 export const SHOWN_IN_FULL = 3;
 /** Reasons a house's earlier letter does not count as "written to already": it was only ever replaced or set aside with its batch. */
-const NOT_A_LETTER = ["replaced_by_a_newer_draft", BATCH_SET_ASIDE];
 
 export interface BatchLetterView {
   id: string;
@@ -216,12 +215,7 @@ export function createBatches(deps: PropertyDeps, room: { enter: () => Promise<E
         const found = await t.query(
           `select p.property_id, p.address, p.postcode from properties p
             where ${where}
-              and coalesce(p.lead ->> 'num', '') <> ''
-              and coalesce((select d.decision from property_decisions d where d.property_id = p.property_id order by d.created_at desc, d.property_decision_id desc limit 1), '') <> 'pass'
-              and not exists (select 1 from property_letters l where l.property_id = p.property_id and not (l.status = 'not_sent' and l.not_sent_reason = any ($${params.length + 1}::text[])))
-              -- The house's own address on the do-not-contact list, keyed as postalKey() keys it.
-              and not exists (select 1 from suppressions s where (s.business_id is null or s.business_id = p.business_id) and s.kind = 'postal_address'
-                                 and s.value_key = trim(regexp_replace(lower(p.address || ' ' || p.postcode), '[^a-z0-9]+', ' ', 'g')))
+              and ${readyForLetterSql(`$${params.length + 1}`)}
             order by p.lead_rank, p.address_key limit $${params.length + 2}`, [...params, NOT_A_LETTER, n + 20]);
         const first = found.rows[0];
         if (!first) return { ok: false, reason: "no_leads_match" };

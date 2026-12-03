@@ -221,6 +221,20 @@ export function createRunnerServer(options: ServerOptions = {}): Server {
       case "POST leads/:id":
         if (id !== "import") return send(res, 404, { error: "not_found" });
         return answer(await p.importLeads(body), (r) => ({ imported: (r as any).imported }));
+      case "GET inbox":
+        return answer(await p.inbox(), ({ status: _s, ...rest }) => rest);
+      case "POST area":
+        return answer(await p.setArea(body), (r) => ({ ok: true, area: (r as any).area }));
+      case "POST houses/:id/replies":
+        return answer(await p.recordReply(id as string, body), (r) => ({ reply: (r as any).reply }));
+      case "POST houses/:id/dealt-with":
+        return answer(await p.dealtWith(id as string, body), (r) => ({ ok: true, replies: (r as any).replies }));
+      case "POST houses/:id/note":
+        return answer(await p.saveNote(id as string, body), (r) => ({ note: (r as any).note }));
+      case "POST replies/:id":
+        return answer(await p.correctReply(id as string, body), (r) => ({ reply: (r as any).reply }));
+      case "POST replies/:id/remove":
+        return answer(await p.removeReply(id as string, body), () => ({ ok: true }));
       case "GET pipeline":
         return answer(await p.pipeline(), ({ status: _s, ...rest }) => rest);
       case "GET letter-batches":
