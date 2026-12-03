@@ -13,6 +13,7 @@ import { createBatches } from "./batches.js";
 import { createLeads, type Lead } from "./leads.js";
 import { createLetters, LETTER_ACTION, privacyWording, setAsideLetters, type LetterView } from "./letters.js";
 import { createNotices } from "./notices.js";
+import { createPipeline } from "./pipeline.js";
 import { AGENT_EMAIL_ACTION, createMessages, setAsideMessages, type MessageView } from "./messages.js";
 import { createTemplates } from "./template-store.js";
 import { LETTER_WORDING_KEY, MAX_PRIVACY_CHARS } from "./templates.js";
@@ -111,6 +112,8 @@ export function createProperty(deps: PropertyDeps) {
   // Leads, and letters prepared together for them. When a list of leads is complete the client is told how many are new: once for the list.
   const leads = createLeads(deps, { enter, onComplete: async (businessId, added, version) => void (await notices.newHouses(businessId, added, `leads:${version}`)) });
   const batches = createBatches(deps, { enter, letters });
+  // Where each house the client has done something about now stands. Read only.
+  const pipeline = createPipeline(deps, { enter });
 
   // ---- the list ----
 
@@ -414,7 +417,7 @@ export function createProperty(deps: PropertyDeps) {
 
   return {
     floor, importList, houses, house, decide, decisions, setAgent, suppress, setWording, summaries, writeWeekly, decideByApproval, tick, settings, suppressions,
-    importLeads: leads.importLeads, listLeads: leads.list, countLeads: leads.counts,
+    importLeads: leads.importLeads, listLeads: leads.list, countLeads: leads.counts, pipeline: pipeline.view,
     prepareBatch: batches.prepare, viewBatch: batches.view, listBatches: batches.list, decideBatch: batches.decide,
     saveSettings: guarded(auto.save), confirmTemplate: guarded(templates.confirm),
     createMessage: guarded(messages.create), editMessage: guarded(messages.edit), decideMessage: guarded(messages.decide),

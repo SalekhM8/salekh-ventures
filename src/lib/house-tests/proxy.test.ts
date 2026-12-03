@@ -66,7 +66,7 @@ const CLIENT_PATHS: ["GET" | "POST", string][] = [
   ["GET", "v1/property/templates"], ["GET", "v1/property/templates/offer"], ["POST", "v1/property/templates/letter"], ["POST", "v1/property/templates/enquire/reset"], ["POST", "v1/property/templates/viewing/preview"],
   ["GET", "v1/property/settings"], ["POST", "v1/property/settings"], ["POST", "v1/property/templates/letter/confirm"], ["GET", "v1/property/suppressions"], ["POST", "v1/kill-switch"],
   ["POST", `v1/property/houses/${ID}/viewings`], ["POST", `v1/property/viewings/${ID}`],
-  ["GET", "v1/property/leads"], ["GET", "v1/property/leads?market=off&sell=3&profit_is=4&q=12%20Fixture%20Row&page=2&per=50"], ["GET", "v1/property/leads/counts"],
+  ["GET", "v1/property/leads"], ["GET", "v1/property/leads?market=off&sell=3&profit_is=4&q=12%20Fixture%20Row&page=2&per=50"], ["GET", "v1/property/leads/counts"], ["GET", "v1/property/pipeline"],
   ["GET", "v1/property/letter-batches"], ["POST", "v1/property/letter-batches"], ["GET", `v1/property/letter-batches/${ID}`], ["POST", `v1/property/letter-batches/${ID}/decision`],
 ];
 /** The owner's own, and what only an owner may do on a client's tenant. None of it is the client's. */
@@ -83,7 +83,7 @@ const NOT_THE_CLIENTS: ["GET" | "POST", string][] = [
   ["GET", `v1/property/houses/${ID}/viewings`], ["GET", `v1/property/viewings/${ID}`], ["GET", "v1/property/viewings"], ["POST", "v1/property/viewings"], ["POST", "v1/property/viewings/not-an-id"], ["POST", `v1/property/viewings/${ID}/delete`],
   // The leads are loaded by the owner, straight to the runner. A filter is one of a fixed list, each of its own shape, once.
   ["POST", "v1/property/leads/import"], ["POST", "v1/property/leads"], ["GET", `v1/property/leads/${ID}`], ["GET", "v1/property/leads?tenant=fixture-owner"], ["GET", "v1/property/leads?sell=9"],
-  ["GET", "v1/property/leads?market=on&market=off"], ["GET", "v1/property/leads?q=%3Cscript%3E"], ["GET", "v1/property/leads/counts/extra"], ["GET", `v1/property/letter-batches/${ID}/decision`], ["POST", `v1/property/letter-batches/${ID}`],
+  ["GET", "v1/property/leads?market=on&market=off"], ["GET", "v1/property/leads?q=%3Cscript%3E"], ["GET", "v1/property/leads/counts/extra"], ["POST", "v1/property/pipeline"], ["GET", "v1/property/pipeline/extra"], ["GET", `v1/property/letter-batches/${ID}/decision`], ["POST", `v1/property/letter-batches/${ID}`],
 ];
 
 test("isolation item 1, the session: a link made for the client yields only the client's session; a changed tenant or member fails; an address not on the list gets no email", () => {

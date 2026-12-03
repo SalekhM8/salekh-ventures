@@ -471,6 +471,38 @@ For a lead with no sheet, an email to the agent is an enquiry or a viewing reque
   - `dont_send` sets the batch's letters aside (`batch_set_aside`); their leads may be written to another time.
 - `GET /v1/property/letter-batches` answers `{ "batches": [ { "id", "createdAt", "asked", "prepared", "count", "standing", "decidedAt" } ] }`, newest first.
 
+### GET /v1/property/pipeline  (added 3 Dec 2026)
+
+Where each house the client has done something about now stands. **Read only**: it writes nothing, no event among them, and brings no status up to date. Read by the client, the owner and a viewer. It takes no query.
+
+```json
+{
+  "stages": [ { "stage": "waiting", "count": 7, "houses": [ {
+      "id": "uuid", "address": "12 Example Road", "postcode": "AB1 2CD", "market": "on | off", "priceKind": "asking | auction guide | null",
+      "decision": "interested | pass | null",
+      "items": [ { "type": "email | letter", "kind": "enquire | viewing | offer | null", "status": "as for emails" } ],
+      "viewings": [ { "at": "ISO", "status": "booked | done" } ],
+      "at": "ISO: when the last thing was done about it"
+  } ] } ],
+  "shown": 50
+}
+```
+
+A house is here when it has a decision, an email or a letter that was not set aside (`not_sent`), or a viewing that was not cancelled; a lead and a house on the short list alike. It stands in exactly one stage, the first of these that fits, and the answer always has all eight, in this order:
+
+| `stage` | The house |
+|---|---|
+| `waiting` | has an email or a letter that waits for the client's yes, or is due to go without asking (`waiting_for_you`, `scheduled`) |
+| `interested` | was marked as interested, and nothing more |
+| `draft` | has an email or a letter that is drafted and cannot wait for a yes yet, or that failed to go |
+| `letter_approved` | has a letter with the client's yes: posted, or approved and not gone (dry run among them) |
+| `email_approved` | has an email to the agent with the client's yes: sent, or approved and not gone |
+| `viewing_booked` | has a viewing booked |
+| `viewed` | has a viewing marked as done |
+| `passed` | the client's latest decision is a pass |
+
+The order they are tried in: `passed`, `waiting`, `viewed`, `viewing_booked`, `email_approved`, `letter_approved`, `draft`, `interested`. `count` is of every house at that stage; `houses` names the 50 (`shown`) on which something was done most recently, newest first. `items` and `viewings` are everything of that house that was not set aside or cancelled, oldest first. **Nothing about a person is in it**: no agent's address, no owner's name, no reason for a pass, and none of the words of an email or a letter.
+
 ### npm run import-leads
 
 `WH_API_TOKEN=... npm run import-leads -- --file leads.json --version <label> --url http://127.0.0.1:<port> --member <the owner's member id on that runner> [--no-complete] [--allow-remote]`. It sends the file 2,000 leads at a time, marks the version complete, reads the counts back and compares them with the file (exit 1 if they differ). The token is read from the environment and never printed; nothing of any lead is printed. **It refuses any address that is not this machine unless `--allow-remote` is given, and then only over https.**

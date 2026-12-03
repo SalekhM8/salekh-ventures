@@ -221,6 +221,8 @@ export function createRunnerServer(options: ServerOptions = {}): Server {
       case "POST leads/:id":
         if (id !== "import") return send(res, 404, { error: "not_found" });
         return answer(await p.importLeads(body), (r) => ({ imported: (r as any).imported }));
+      case "GET pipeline":
+        return answer(await p.pipeline(), ({ status: _s, ...rest }) => rest);
       case "GET letter-batches":
         return answer(await p.listBatches(), (r) => ({ batches: (r as any).batches }));
       case "POST letter-batches":

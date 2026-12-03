@@ -53,6 +53,8 @@ const PROPERTY_SHARED: Rule[] = [
   // The leads: a page at a time, and the counts for the board. Read by both.
   rule("GET", "v1/property/leads"),
   rule("GET", "v1/property/leads/counts"),
+  // Where each house the client has done something about now stands. A read, by both.
+  rule("GET", "v1/property/pipeline"),
   // Letters prepared together: either may prepare a batch and read it. The one yes is the client's alone (below).
   rule("GET", "v1/property/letter-batches"),
   rule("POST", "v1/property/letter-batches"),
