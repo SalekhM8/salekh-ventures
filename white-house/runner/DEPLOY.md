@@ -413,3 +413,12 @@ Nothing to deploy and nothing to switch on: it is the client's own setting (Sett
 The runner looks once a minute for anything due to go and for notices that are due. A standby does neither.
 
 The pre-flight now also checks that nothing is set to go without asking and that nothing is stopped.
+
+## Done on 4 Dec 2026: the first client's service (Mike)
+
+Carried out from this branch at commit 85adfaf, by the steps above:
+- Owner's runner redeployed (`1 migrations applied`: 0029).
+- New Postgres service `Postgres-8il1`; new runner service `runner-mike`, variables as in step 3 with the database values as references to that Postgres service, `RAILWAY_DOCKERFILE_PATH=Dockerfile.client`, `WH_PROPERTY_MODE=dry_run`. Its log: `29 migrations applied`, the DRY RUN line, listening. Address `https://runner-mike-production.up.railway.app`. `/health` ok; `/v1/house` 401 with its token and no member.
+- Site: `HOUSE_MEMBERS`, `WH_RUNNER_URL_MIKE`, `WH_API_TOKEN_MIKE` added (Production). A push to main did not start a build; the site was deployed with `vercel --prod` from the branch.
+- Leads: 14,677 loaded as `leads_2026-12-04`, counts match the file. Area label set to "North West".
+- NOT done: backups switched on for `Postgres-8il1`; the pre-flight (it needs the session secret and an approved client); steps 5 and 7 (the client signs up, the owner approves and reads the room).
