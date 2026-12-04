@@ -187,7 +187,10 @@ export function HouseSheet({ id, role, dryRun, changed, openTalk }: { id: string
   return (
     <article className="glass sheet" id="card" aria-live="polite">
       <div className="sheethead">
-        <div style={{ minWidth: 0 }}><h2>{h.address}, {h.postcode}</h2>{meta && <p className="small" style={{ marginTop: 6 }}>{meta}</p>}</div>
+        <div style={{ minWidth: 0 }}><h2>{h.address}, {h.postcode}</h2>{meta && <p className="small" style={{ marginTop: 6 }}>{meta}</p>}
+          {/* The listing itself, first thing on the sheet: the page of the agent or auctioneer where there is one, else a search that finds it. */}
+          {forSale && h.listingUrl && <p style={{ marginTop: 12 }}><a className="btn primary" style={{ display: "inline-block", textDecoration: "none" }} href={h.listingUrl} target="_blank" rel="noreferrer">{/google\.[a-z.]+\/search/.test(h.listingUrl) ? "Find the listing" : "Open the listing"}</a></p>}
+        </div>
         <div className="actions">
           <span className={`pill ${tone}`}>{kind}</span>
           {lead && onList && lead.next !== "None" && <span className="pill q">Next: {lead.next.toLowerCase()}</span>}
@@ -246,7 +249,6 @@ export function HouseSheet({ id, role, dryRun, changed, openTalk }: { id: string
           {onList && !forSale && <button type="button" className="btn primary" disabled={busy} onClick={() => letter(lead !== null)}>Send a letter</button>}
           {role === "client" && <button type="button" className="btn" disabled={busy || h.decision?.decision === "interested"} onClick={() => decide("interested")}>Interested</button>}
           {role === "client" && <button type="button" className="btn" disabled={busy || h.decision?.decision === "pass"} onClick={() => setPassing(true)}>Not for me</button>}
-          {forSale && h.listingUrl && <a className="linkbtn" href={h.listingUrl} target="_blank" rel="noreferrer">See the listing</a>}
           {onList && !forSale && <span className="small">{lead ? "The letter goes to The Owner and waits for your yes." : "By post only. It opens a draft and waits for your yes."}</span>}
           {onList && forSale && canEmail && <span className="small">Each opens a draft to the estate agent and waits for your yes.</span>}
           {onList && forSale && !canEmail && <span className="small">Your list has no agent&apos;s page for this house, so an email cannot be drafted for it.</span>}
