@@ -1,5 +1,5 @@
 /* The two things a page on the server needs of the room without drawing it: which tabs there are, and the class its pages stand under. */
-import { frauncesOptical } from "@/lib/fonts";
+import { frauncesOptical } from "@/lib/fontsOptical";
 import type { Tab } from "./common";
 
 /** A tab of the Property room, as an address may name it. */
