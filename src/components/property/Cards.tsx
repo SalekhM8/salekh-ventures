@@ -112,7 +112,7 @@ export function LetterCard({ l, role, dryRun, reload }: { l: Letter; role: Role;
         : l.status === "scheduled" && l.sendsAt ? <p className="small"><b>This will be posted without asking at {when(l.sendsAt)},</b> as you set in Settings. Press Don&apos;t post to stop it. If you change it, it will wait for your yes instead.</p>
         : dryRun && open && <p className="small"><b>Dry run.</b> Nothing will be posted. If you press Post it, your yes is recorded and that is all.</p>}
       {l.notes.map((n) => <p key={n} className="small">{n}</p>)}
-      {l.toTheOwner && <p>This letter goes to The Owner at the house&apos;s own address. By post only.{open && !named && <> <button type="button" className="linkbtn" onClick={() => setNamed(true)}>Address it to a name from the title instead</button></>}</p>}
+      {l.toTheOwner && <p>This letter goes to The Owner at the house&apos;s own address. By post only.</p>}
       {named && (
         <>
           {!l.toTheOwner && <p>Type the name and address exactly as the title gives them. By post only: there is nowhere to put an email address or a telephone number.</p>}

@@ -30,8 +30,15 @@ function claimOf(x: Lead): string {
   else if (levels.length > 0) {
     const low = levels.reduce((a, b) => (b.max_price < a.max_price ? b : a));
     const high = levels.reduce((a, b) => (b.max_price > a.max_price ? b : a));
-    if (typeof x.done_up_value === "number") bits.push(`Done up it should fetch about ${gbp(x.done_up_value)}.`);
-    bits.push(low === high ? `On your costs the most to pay is ${gbp(high.max_price)}.` : `On your costs the most to pay runs from ${gbp(low.max_price)} with ${low.label.toLowerCase()} to ${gbp(high.max_price)} with ${high.label.toLowerCase()}.`);
+    if (x.market === "off") {
+      // Not for sale and unseen: the two figures assume opposite things about its condition, so the sentence says which goes with which.
+      const range = low === high ? gbp(high.max_price) : `${gbp(low.max_price)} with ${low.label.toLowerCase()} to ${gbp(high.max_price)} with ${high.label.toLowerCase()}`;
+      bits.push(`Not for sale, and nobody has seen inside. If it needs work${typeof x.done_up_value === "number" ? `, done up it should fetch about ${gbp(x.done_up_value)} and` : ","} the most to pay ${low === high ? "is" : "runs from"} ${range}.`);
+      if (typeof x.worth_now === "number") bits.push(`If it is in ordinary condition it is worth about ${gbp(x.worth_now)} today and there is little to gain.`);
+    } else {
+      if (typeof x.done_up_value === "number") bits.push(`Done up it should fetch about ${gbp(x.done_up_value)}.`);
+      bits.push(low === high ? `On your costs the most to pay is ${gbp(high.max_price)}.` : `On your costs the most to pay runs from ${gbp(low.max_price)} with ${low.label.toLowerCase()} to ${gbp(high.max_price)} with ${high.label.toLowerCase()}.`);
+    }
   } else bits.push(x.market === "off" ? "Not valued yet." : "No most-to-pay figure yet: nobody has read its photos.");
   return bits.join(" ");
 }
@@ -40,7 +47,7 @@ function leadNumbers(x: Lead): Row[] {
   const levels = x.most_to_pay_levels ?? [];
   const rows: Row[] = [];
   if (x.market === "on" && typeof x.price === "number") rows.push([x.price_kind === "auction guide" ? "Auction guide" : "Asking price", gbp(x.price)]);
-  if (typeof x.worth_now === "number") rows.push(["Worth as it stands", gbp(x.worth_now)]);
+  if (typeof x.worth_now === "number") rows.push(["Worth today, if in ordinary condition", gbp(x.worth_now)]);
   if (typeof x.done_up_value === "number" && (levels.length > 0 || typeof x.most_to_pay === "number")) rows.push(["Done-up value", gbp(x.done_up_value), x.done_up_from ? `From ${x.done_up_from}` : null]);
   if (typeof x.most_to_pay === "number") rows.push(["Most to pay", gbp(x.most_to_pay)]);
   if (typeof x.days_on_market === "number") rows.push(["Days on the market", String(x.days_on_market)]);
@@ -240,7 +247,6 @@ export function HouseSheet({ id, role, dryRun, changed, openTalk }: { id: string
           {role === "client" && <button type="button" className="btn" disabled={busy || h.decision?.decision === "interested"} onClick={() => decide("interested")}>Interested</button>}
           {role === "client" && <button type="button" className="btn" disabled={busy || h.decision?.decision === "pass"} onClick={() => setPassing(true)}>Not for me</button>}
           {forSale && h.listingUrl && <a className="linkbtn" href={h.listingUrl} target="_blank" rel="noreferrer">See the listing</a>}
-          {onList && !forSale && lead && <button type="button" className="linkbtn" disabled={busy} onClick={() => letter(false)}>Write to a name from the title instead</button>}
           {onList && !forSale && <span className="small">{lead ? "The letter goes to The Owner and waits for your yes." : "By post only. It opens a draft and waits for your yes."}</span>}
           {onList && forSale && canEmail && <span className="small">Each opens a draft to the estate agent and waits for your yes.</span>}
           {onList && forSale && !canEmail && <span className="small">Your list has no agent&apos;s page for this house, so an email cannot be drafted for it.</span>}
