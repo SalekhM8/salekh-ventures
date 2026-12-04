@@ -74,7 +74,8 @@ const SELL_KEY: [string, number][] = [
 ];
 const PROFIT_KEY: [string, number][] = [
   ["Photos read, house number confirmed, three or more sales on its own street, and it clears your return even if the works run a level heavier.", 5],
-  ["Photos read and it clears your return. Or, not for sale, a recent certificate showing a run-down house.", 4], ["It works on the numbers in our tests, but nobody has looked inside yet.", 3],
+  ["Photos read and it clears your return.", 4],
+  ["For sale: it works on the numbers, but nobody has looked inside yet. Not for sale: a run-down certificate, a landlord, or more than one failed sale. A house not for sale pays only well under what it is worth today, and never rates above this.", 3],
   ["Fits your brief. Nothing more is known.", 2], ["The evidence is against it.", 1],
 ];
 const Key = ({ rows }: { rows: [string, number][] }) => <table className="key"><tbody>{rows.map(([text, n]) => <tr key={n}><td>{text}</td><td>{n}</td></tr>)}</tbody></table>;
