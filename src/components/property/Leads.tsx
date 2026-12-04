@@ -21,7 +21,7 @@ type Sort = "rank" | "room" | "value";
 interface Filter { kind: Kind; sell: string; profit: string; council: string; sort: Sort; q: string; view: View }
 const EMPTY: Filter = { kind: "all", sell: "", profit: "", council: "", sort: "rank", q: "", view: "leads" };
 interface Page { leads: LeadRow[]; total: number; page: number; per: number; pages: number }
-interface Shown { rows: RowView[]; total: number; pages: number; page: number }
+interface Shown { rows: RowView[]; total: number; pages: number; page: number; key?: string }
 interface RowView { id: string; address: string; kind: ["g" | "w" | "q", string]; about: string; line: string; sell: number | null; profit: number | null }
 const PER = 50;
 const KINDS = [["all", "All"], ["sale", "For sale"], ["auc", "Auction"], ["off", "Off market"]] as const;
@@ -105,6 +105,8 @@ export function Leads({ role, counts, houses, ratingsNote, dryRun, active, turn,
   // With no leads at all the room has its short list and nothing else.
   const view: View = counts !== null && leads === 0 && houses.length > 0 ? "short" : filter.view;
   const query = JSON.stringify([asked({ ...filter, view }), filter.kind, view, page, turn]);
+  // The filters alone, without the page: when they change, the house in the panel has to belong to the new list.
+  const filterKey = JSON.stringify([asked({ ...filter, view }), filter.kind, view]);
 
   const fetchRows = useCallback(async (f: Filter, at: number, stamp: number): Promise<Shown | null> => {
     const q = asked(f);
@@ -132,7 +134,7 @@ export function Leads({ role, counts, houses, ratingsNote, dryRun, active, turn,
     let live = true;
     void fetchRows({ ...filter, view }, page, turn).then((r) => {
       if (!live) return;
-      if (r) { setData(r); setProblem(""); } else setProblem("Your leads could not be loaded just now. Try again in a moment.");
+      if (r) { setData({ ...r, key: filterKey }); setProblem(""); } else setProblem("Your leads could not be loaded just now. Try again in a moment.");
     });
     return () => { live = false; };
     // `query` stands for the filter, the page and the turn.
@@ -178,6 +180,19 @@ export function Leads({ role, counts, houses, ratingsNote, dryRun, active, turn,
   useEffect(() => {
     if (first && !house && !batchId) openHouse(first, false);
   }, [first, house, batchId, openHouse]);
+
+  // The filters changed and the list that came back does not hold the house in the panel: the panel takes the first of
+  // the new list (or empties), so that what is on the right is always one of the houses on the left.
+  const shownKey = view === "short" ? filterKey : data?.key ?? null;
+  const seenKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (!shown || !shownKey) return;
+    if (seenKey.current === null) { seenKey.current = shownKey; return; }
+    if (seenKey.current === shownKey) return;
+    seenKey.current = shownKey;
+    if (batchId) return;
+    if (!shown.rows.some((r) => r.id === house)) openHouse(shown.rows[0]?.id ?? null, false);
+  }, [shown, shownKey, house, batchId, openHouse]);
 
   // A house or letters that were linked to: on a narrow screen the page goes to them, as it does when a row is chosen.
   const linked = useRef(house !== null || batchId !== null);
