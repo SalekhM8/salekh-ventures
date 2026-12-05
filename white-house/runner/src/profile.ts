@@ -4,6 +4,9 @@
  *
  *   WH_TENANT_PROFILE   "house" (the default: the owner's own floors) or "property-client" (one client, one
  *                       Property room, the client as approver).
+ *   WH_PROPERTY_DESK    "1" on the owner's OWN Property room (their sourcing desk), on a property-client service.
+ *                       There is no client there: the owner is the one who decides and approves, and no
+ *                       WH_CLIENT_NAME or WH_CLIENT_EMAIL is given. Unset everywhere else.
  *   WH_PROPERTY_MODE    "dry_run" (the default) or "live". In dry run nothing can be sent and no real connector
  *                       is built at all.
  *
@@ -25,6 +28,15 @@ export function profileFromEnv(env: Env): TenantProfile {
   if (value === undefined || value === "house") return "house";
   if (value === "property-client") return "property-client";
   throw new Error("WH_TENANT_PROFILE must be house or property-client");
+}
+
+/** true on the owner's own desk: a Property room with no client, where the owner decides and approves. Read strictly. */
+export function deskFromEnv(env: Env): boolean {
+  const value = env.WH_PROPERTY_DESK;
+  if (value === undefined || value === "") return false;
+  if (value !== "1") throw new Error("WH_PROPERTY_DESK must be 1, or not set");
+  if (profileFromEnv(env) !== "property-client") throw new Error("WH_PROPERTY_DESK is for a property-client service only");
+  return true;
 }
 
 export function propertyModeFromEnv(env: Env): PropertyMode {
@@ -49,6 +61,9 @@ export const OWNER_ONLY_ENV = [
 
 /** What a client's service must be given, by name. */
 const CLIENT_NEEDS = ["WH_TENANT_SLUG", "WH_TENANT_NAME", "WH_CLIENT_NAME", "WH_CLIENT_EMAIL"] as const;
+/** The owner's own desk has no client: these two must not be given there. */
+const DESK_NEEDS = ["WH_TENANT_SLUG", "WH_TENANT_NAME"] as const;
+const DESK_MUST_NOT = ["WH_CLIENT_NAME", "WH_CLIENT_EMAIL"] as const;
 
 /**
  * What is wrong with this environment for a client's service. Empty: nothing. Each line names variables only,
@@ -61,8 +76,12 @@ export function clientProfileProblems(env: Env): string[] {
     ...Object.keys(env).filter((name) => name.startsWith("ANTHROPIC_API_KEY") && env[name]),
   ];
   if (present.length > 0) problems.push(`set on a client's service, where they must not be: ${present.sort().join(", ")}`);
-  const missing = CLIENT_NEEDS.filter((name) => !env[name]?.trim());
+  const desk = env.WH_PROPERTY_DESK === "1";
+  if (env.WH_PROPERTY_DESK !== undefined && env.WH_PROPERTY_DESK !== "" && !desk) problems.push("WH_PROPERTY_DESK must be 1, or not set");
+  const missing = (desk ? DESK_NEEDS : CLIENT_NEEDS).filter((name) => !env[name]?.trim());
   if (missing.length > 0) problems.push(`not set: ${missing.join(", ")}`);
+  const client = desk ? DESK_MUST_NOT.filter((name) => env[name]?.trim()) : [];
+  if (client.length > 0) problems.push(`set on the owner's own desk, which has no client: ${client.join(", ")}`);
   // Every call to a client's runner must say who is signed in: the owner has no approval rights there.
   if (env.WH_REQUIRE_MEMBER !== "1") problems.push("WH_REQUIRE_MEMBER must be 1 on a client's service");
   return problems;

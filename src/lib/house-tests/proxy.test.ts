@@ -86,6 +86,8 @@ const NOT_THE_CLIENTS: ["GET" | "POST", string][] = [
   ["POST", "v1/property/leads/import"], ["POST", "v1/property/leads"], ["GET", `v1/property/leads/${ID}`], ["GET", "v1/property/leads?tenant=fixture-owner"], ["GET", "v1/property/leads?sell=9"],
   ["GET", "v1/property/leads?market=on&market=off"], ["GET", "v1/property/leads?q=%3Cscript%3E"], ["GET", "v1/property/leads/counts/extra"], ["POST", "v1/property/pipeline"], ["GET", "v1/property/pipeline/extra"], ["POST", "v1/property/area"], ["POST", "v1/property/inbox"], ["GET", `v1/property/inbox/${ID}`],
   ["GET", `v1/property/houses/${ID}/replies`], ["GET", `v1/property/replies/${ID}`], ["POST", `v1/property/replies/${ID}/delete`], ["POST", "v1/property/replies"], ["GET", `v1/property/houses/${ID}/note`],
+  // The desk is the owner's own, on the owner's own desk only.
+  ["GET", "v1/property/desk"], ["POST", `v1/property/houses/${ID}/grade`],
   ["GET", "v1/property/leads?sort=price"], ["GET", "v1/property/leads?ready=email"], ["GET", "v1/property/leads?sort=rank&sort=room"], ["GET", `v1/property/letter-batches/${ID}/decision`], ["POST", `v1/property/letter-batches/${ID}`],
 ];
 
@@ -241,4 +243,32 @@ test("a change must come from this site's own pages; a runner that cannot be rea
   const down = { ...r, fetcher: (async () => { throw new Error("fixture: connection refused"); }) as unknown as typeof fetch };
   const res = await ask(down, CLIENT, "GET", "v1/property/houses");
   assert.deepEqual([res.status, res.text], [503, JSON.stringify({ reason: "runner_unreachable" })]);
+});
+
+test("the owner's own desk: the owner decides there, so the client's routes and the desk's own are theirs; on a client's tenant and for a client they are not", async () => {
+  const DESK_RUNNER = "https://desk-runner.example.test";
+  const ON_DESK: Identity = { ...OWNER, member: "55555555-5555-4555-8555-555555555555", tenant: "fixture-desk" };
+  const env = { ...ENV, HOUSE_DESK_TENANT: "fixture-desk", HOUSE_MEMBERS: JSON.stringify([OWNER, OWNER_ON_CLIENT, CLIENT, ON_DESK]), WH_RUNNER_URL_FIXTURE_DESK: DESK_RUNNER, WH_API_TOKEN_FIXTURE_DESK: "fixture-desk-token-cccccccccccccccccccccccc" };
+  const r = runners();
+  const DESK_PATHS: ["GET" | "POST", string][] = [["GET", "v1/property/desk"], ["POST", `v1/property/houses/${ID}/grade`]];
+  for (const [method, path] of [...DESK_PATHS, ...CLIENT_PATHS, ["POST", "v1/property/import?version=fixture-v1"] as ["POST", string], ["POST", "v1/property/area"] as ["POST", string]]) {
+    const before = r.calls.length;
+    const res = await ask(r, ON_DESK, method, path, { env });
+    assert.equal(res.status, 200, `${method} ${path}`);
+    const call = r.calls[before] as Call;
+    assert.ok(call.url.startsWith(DESK_RUNNER), `${method} ${path} goes to the desk's own runner`);
+    assert.equal(call.headers["x-wh-member"], ON_DESK.member);
+    assert.equal(call.headers.authorization, "Bearer fixture-desk-token-cccccccccccccccccccccccc");
+  }
+  // The desk's routes are nobody else's: not the owner's on a client's tenant, not a client's, not the owner's own house.
+  for (const who of [OWNER_ON_CLIENT, CLIENT, OWNER]) for (const [method, path] of DESK_PATHS) assert.equal((await ask(r, who, method, path, { env })).status, 404, `${who.role} on ${who.tenant}: ${method} ${path}`);
+  // The owner on a client's tenant still cannot decide for the client, desk or no desk.
+  assert.equal((await ask(r, OWNER_ON_CLIENT, "POST", `v1/property/houses/${ID}/decision`, { env })).status, 404);
+  // With no desk named, the same tenant is an ordinary client's tenant to the owner.
+  const plain = { ...env, HOUSE_DESK_TENANT: undefined };
+  assert.equal((await ask(r, ON_DESK, "GET", "v1/property/desk", { env: plain })).status, 404);
+  assert.equal((await ask(r, ON_DESK, "POST", `v1/property/houses/${ID}/decision`, { env: plain })).status, 404);
+  // The owner's own house can never be named as the desk.
+  assert.equal((await ask(r, OWNER, "GET", "v1/property/desk", { env: { ...env, HOUSE_DESK_TENANT: "fixture-owner" } })).status, 404);
+  assert.equal(r.toOwner().length, 0, "nothing of the desk's reached the owner's own runner");
 });

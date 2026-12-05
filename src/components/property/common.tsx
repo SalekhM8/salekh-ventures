@@ -8,11 +8,18 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 
 export type Role = "client" | "owner";
-export type Tab = "today" | "leads" | "inbox" | "pipeline" | "settings";
+export type Tab = "desk" | "today" | "leads" | "inbox" | "pipeline" | "settings";
 export interface Decision { decision: "interested" | "pass"; reason: string | null; at: string }
 export interface Viewing { id: string; at: string; how: "agent" | "open" | "owner"; status: "booked" | "done" | "cancelled" }
 export interface OpenItem { type: "email" | "letter"; id?: string; kind: string | null; status: string }
 export interface Level { label: string; per_m2: number; works: number; max_price: number }
+
+export interface ProfitLevel { label: string; works: number; profit: number; ret: number; low: number; high: number; stamp_duty: number; legal: number; selling: number; fees: number }
+export interface StreetSale { d: string; n: string; p: number }
+export type Grade = "light" | "full" | "heavy";
+/** A house on the sourcing desk: its lead whole, and what the person has said about it. */
+export interface DeskHouse { id: string; address: string; postcode: string; listingUrl: string | null; lead: Lead; decision: "interested" | "pass" | null; passReason: string | null; grade: Grade | null; hasNote: boolean }
+export interface DeskList { houses: DeskHouse[]; total: number; shown: number }
 
 /** A lead as the list's maker wrote it: the two ratings with the reason for each, and what is known about the house. */
 export interface Lead {
@@ -21,6 +28,8 @@ export interface Lead {
   cautions?: string[]; worth_now?: number | null; done_up_value?: number | null; done_up_from?: string | null; most_to_pay_levels?: Level[];
   // A house that is for sale.
   price?: number; price_kind?: string; url?: string | null; lists?: string[]; days_on_market?: number | null; seen?: string[] | null; seen_note?: string | null; most_to_pay?: number | null; why?: string[];
+  // The evidence a sourcing desk shows: the profit at the price at each level of works, which level the photos show, and the street's own sales.
+  profit_levels?: ProfitLevel[]; seen_level?: string | null; street?: string; street_sales?: StreetSale[];
   // A house that is not.
   council?: string; band?: string; certificate_date?: string | null; last_sale?: string | null; signs?: string[];
 }
@@ -53,7 +62,7 @@ export interface Letter { createdAt?: string; sentAt?: string | null; auto?: boo
 /** A reply the client heard back about a house, as they wrote it down. */
 export interface Reply { id: string; propertyId: string; at: string; how: "phone" | "email" | "post" | "in_person" | "text"; from: "owner" | "agent"; said: string; source: string; recordedAt: string; dealtAt: string | null; mayChange: boolean }
 export interface Note { text: string; savedAt: string }
-export interface Detail { house: Opened; decisions: Decision[]; messages: Message[]; letters: Letter[]; replies?: Reply[]; needsReply?: boolean; note?: Note | null }
+export interface Detail { house: Opened; decisions: Decision[]; messages: Message[]; letters: Letter[]; replies?: Reply[]; needsReply?: boolean; note?: Note | null; grade?: { level: Grade; at: string } | null }
 /** One conversation in the inbox: a house the client has written about or heard back on. */
 export interface Conversation {
   id: string; address: string; postcode: string; market: "on" | "off"; priceKind: string | null; needsReply: boolean; at: string; emails: number; letters: number; replies: number;

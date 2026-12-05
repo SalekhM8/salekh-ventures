@@ -13,6 +13,7 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, Bar, count, Head, isId, place, Seg, type Answered, type InboxList, type LeadCounts, type Listing, type Role, type Tab } from "./common";
+import { Desk } from "./Desk";
 import { Inbox } from "./Inbox";
 import { Leads } from "./Leads";
 import { Pipeline } from "./Pipeline";
@@ -38,13 +39,18 @@ function address(t: Tab, h: string | null, b: string | null, talk: string | null
  * `initialHouse`: a house or a lead to open straight away (from ?house= in the address), so one can be linked to.
  * `initialBatch`: letters prepared together, to be read (from ?batch=). `shortList`: open the list on the short list.
  * `ownerTools`: the owner's own panel, when it is the owner looking at a client's room.
+ * `desk`: this is the owner's own desk. It has no client: the owner is the one who decides here, so the screens act for
+ * them as they would for a client, and the room opens on the Desk tab (which no other room has).
  */
-export function PropertyRoom({ role, tag = null, initialTab = "leads", initialPart = "settings", initialHouse = null, initialBatch = null, shortList = false, ownerTools = null }: {
-  role: Role; tag?: string | null; initialTab?: Tab; initialPart?: Part; initialHouse?: string | null; initialBatch?: string | null; shortList?: boolean; ownerTools?: ReactNode;
+export function PropertyRoom({ role: signedInAs, desk = false, tag = null, initialTab = "leads", initialPart = "settings", initialHouse = null, initialBatch = null, shortList = false, ownerTools = null }: {
+  role: Role; desk?: boolean; tag?: string | null; initialTab?: Tab; initialPart?: Part; initialHouse?: string | null; initialBatch?: string | null; shortList?: boolean; ownerTools?: ReactNode;
 }) {
-  const [tab, setTab] = useState<Tab>(initialTab === "inbox" ? "inbox" : isId(initialHouse) || isId(initialBatch) ? "leads" : initialTab);
+  const role: Role = desk ? "client" : signedInAs;
+  const [tab, setTab] = useState<Tab>(initialTab === "inbox" ? "inbox" : desk && initialTab === "desk" ? "desk" : isId(initialHouse) || isId(initialBatch) ? "leads" : initialTab);
+  // A house linked to on the Desk (?tab=desk&house=): it opens there, not on its full sheet.
+  const deskHouse = desk && initialTab === "desk" && isId(initialHouse) ? initialHouse : null;
   const [part, setPart] = useState<Part>(initialPart);
-  const [house, setHouse] = useState<string | null>(initialTab !== "inbox" && isId(initialHouse) ? initialHouse : null);
+  const [house, setHouse] = useState<string | null>(initialTab !== "inbox" && initialTab !== "desk" && isId(initialHouse) ? initialHouse : null);
   // The house whose conversation is open in the Inbox, and how many conversations need a reply (for the tab's own label).
   const [talk, setTalk] = useState<string | null>(initialTab === "inbox" && isId(initialHouse) ? initialHouse : null);
   const [asking, setAsking] = useState(0);
@@ -88,7 +94,9 @@ export function PropertyRoom({ role, tag = null, initialTab = "leads", initialPa
   const leads = counts ? counts.total + counts.offList : 0;
   const ready = letters ?? counts?.next.find((x) => x.next === "Send a letter")?.n ?? 0;
   const places = counts ? counts.councils.map((c) => place(c.council)) : [];
-  const tabs = [["today", "Today"], ["leads", "Leads"], ["inbox", asking > 0 ? `Inbox ${count(asking)}` : "Inbox"], ["pipeline", "Pipeline"], ["settings", "Settings"]] as const;
+  const tabs: readonly (readonly [Tab, string])[] = desk ? [["desk", "Desk"], ["leads", "Leads"], ["pipeline", "Pipeline"], ["settings", "Settings"]]
+    : [["today", "Today"], ["leads", "Leads"], ["inbox", asking > 0 ? `Inbox ${count(asking)}` : "Inbox"], ["pipeline", "Pipeline"], ["settings", "Settings"]];
+  const loaded = counts?.version ? new Date(counts.version.at).toLocaleDateString("en-GB", { day: "numeric", month: "long" }) : null;
   const lede = problem ? problem
     : !listing || !counts ? "Loading your houses…"
     : leads > 0 ? `${count(counts.total)} ${counts.total === 1 ? "house" : "houses"} rated for you${places.length > 0 && places.length <= 4 ? ` in ${listOf(places)}` : ""}. ${count(counts.markets.on)} ${counts.markets.on === 1 ? "is" : "are"} for sale now, and ${count(ready)} ${ready === 1 ? "is" : "are"} ready for a letter.`
@@ -100,6 +108,7 @@ export function PropertyRoom({ role, tag = null, initialTab = "leads", initialPa
       <div className="wrap">
         <Bar tag={listing?.area ?? tag}><Seg tabs items={tabs} value={tab} onChange={go} label="Views" /></Bar>
         {ownerTools}
+        {desk && <Desk active={tab === "desk"} turn={turn} changed={changed} openFull={(id) => openHouse(id, true)} loaded={loaded} initial={deskHouse} />}
         {tab === "leads" && <Head title="Leads">{lede}</Head>}
         {listing && !problem && (
           <Leads role={role} counts={counts} houses={houses} ratingsNote={listing.ratingsNote ?? null} dryRun={dryRun} active={tab === "leads"} turn={turn}

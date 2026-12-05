@@ -229,6 +229,10 @@ export function createRunnerServer(options: ServerOptions = {}): Server {
         return answer(await p.recordReply(id as string, body), (r) => ({ reply: (r as any).reply }));
       case "POST houses/:id/dealt-with":
         return answer(await p.dealtWith(id as string, body), (r) => ({ ok: true, replies: (r as any).replies }));
+      case "GET desk":
+        return answer(await p.desk(), ({ status: _s, ...rest }) => rest);
+      case "POST houses/:id/grade":
+        return answer(await p.saveGrade(id as string, body), (r) => ({ grade: (r as any).grade }));
       case "POST houses/:id/note":
         return answer(await p.saveNote(id as string, body), (r) => ({ note: (r as any).note }));
       case "POST replies/:id":

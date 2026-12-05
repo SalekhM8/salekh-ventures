@@ -7,5 +7,5 @@ export default async function PropertyPage({ searchParams }: { searchParams: Pro
   // ?tab= opens a tab; ?house= opens one house or lead straight away; ?list=short opens the list on the short list;
   // ?batch= opens letters prepared together, to be read before the yes.
   const { house, list, batch, tab } = await searchParams;
-  return openRoom({ tab: isTab(tab) ? tab : "leads", house: house ?? null, batch: batch ?? null, shortList: list === "short" });
+  return openRoom({ tab: isTab(tab) ? tab : null, house: house ?? null, batch: batch ?? null, shortList: list === "short" });
 }

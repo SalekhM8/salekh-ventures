@@ -80,6 +80,22 @@ const onMarket = z.strictObject({
   seen_note: text(200).nullable().optional(),
   most_to_pay: pounds.nullable().optional(),
   why: z.array(line(400)).max(10).optional(),
+  /**
+   * The evidence a sourcing desk shows beside the figures. All optional: a list that carries none is as before.
+   *   profit_levels   the profit at the price, at each level of works: after stamp duty, legal, selling costs, any
+   *                   buyer's fees and the works. `low` and `high`: the same if the done-up value is 15% out either way
+   *   seen_level      which of those levels the photos show (the label, as in most_to_pay_levels). null: nobody could tell
+   *   street          the street's name, and `street_sales`: sales of the same type on it from the Land Registry
+   *                   (`d` the month, `n` the house's number or name, `p` the price)
+   */
+  profit_levels: z.array(z.strictObject({
+    label: line(60), works: pounds, profit: z.number().int().min(-1_000_000_000).max(1_000_000_000), ret: z.number().finite().min(-10).max(100),
+    low: z.number().int().min(-1_000_000_000).max(1_000_000_000), high: z.number().int().min(-1_000_000_000).max(1_000_000_000),
+    stamp_duty: pounds, legal: pounds, selling: pounds, fees: pounds,
+  })).min(1).max(5).optional(),
+  seen_level: line(60).nullable().optional(),
+  street: text(80).optional(),
+  street_sales: z.array(z.strictObject({ d: z.string().regex(/^\d{4}-\d{2}$/, "a month is written 2026-12"), n: text(40), p: pounds })).max(8).optional(),
 });
 
 const offMarket = z.strictObject({

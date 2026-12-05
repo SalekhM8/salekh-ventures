@@ -103,7 +103,7 @@ function RatingCard({ label, n, basis }: { label: string; n: number; basis?: str
  * The panel keeps its id (`card`) so that choosing a row on a narrow screen can scroll to it.
  */
 /** The client's own note on a house: free text, kept when Save is pressed. */
-function Notes({ id, saved, onSaved }: { id: string; saved: { text: string; savedAt: string } | null; onSaved: () => Promise<void> }) {
+export function Notes({ id, saved, onSaved }: { id: string; saved: { text: string; savedAt: string } | null; onSaved: () => Promise<void> }) {
   const [text, setText] = useState(saved?.text ?? "");
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState("");

@@ -1392,3 +1392,23 @@ Migration 0029, `property/inbox.ts`. The runner reads no mailbox and most owners
 - **Who may read them.** The owner of the house (the operator) can read every reply and note in a client's room, and can write and change their own.
 - **Every letter is a conversation.** Two hundred letters prepared together are two hundred conversations in the Inbox, most of them with no reply. The Inbox puts those that need a reply first and names the newest 200.
 - **The weekly summary still says "Replies: not known."** It does not count the replies written down. That is a change to the summary's own words and was not asked for.
+
+## The owner's own desk  (5 Dec 2026)
+
+### DK1. Why. The owner's decision
+
+On 4 Dec the owner changed how the Property work is sold: he is the sourcer and the room is his own tool. He approved a mock-up of a "Desk" (`strategy/property/demo/desk_mockup.html`) and said to build it on the platform: for each house worth his time, the listing first, the profit by the works it needs (or the ceiling, at auction), the done-up figure beside the street's own sold prices, what the photos show, which checks are done, and buttons that save.
+
+### DK2. A desk is a client's kind of room with no client. Build
+
+- `WH_PROPERTY_DESK=1` on a `property-client` service: the seed makes no approver, and the owner's member row may approve. Everything that asks "who may approve" (a decision, a yes, the signer of a letter, who a notice goes to) therefore answers "the owner" with no other change. A desk refuses a client's name or email. A client's tenant is unchanged: its owner still cannot decide or approve.
+- The site names the desk's tenant in `HOUSE_DESK_TENANT`. For the owner there, the proxy's list is the shared routes, the owner's, the client's own, and the desk's two. The room is drawn with the client's controls and the owner's panel, and has its own tabs: Desk, Leads, Pipeline, Settings.
+- The lead gains optional evidence for a house for sale (`profit_levels`, `seen_level`, `street`, `street_sales`), checked as strictly as the rest. The Desk tab works nothing out: it reads the list's own levels at the level the photos show, or at the grade the person gives.
+- A grade (`property_grades`, migration 0030): light, full or heavy, one a house, the decision-maker's own call. Worth a viewing and Not a deal are the room's existing Interested and Pass.
+
+### Not built, and said plainly
+
+- **"Send to a buyer"** is on the mock-up and is not on the screen: there is no buyers list and no deal sheet yet, and neither has been shown to the owner.
+- **The Buyers tab** of the mock-up, for the same reason.
+- **"Legal pack read"** is always shown as not done: nothing reads a legal pack.
+- The Today and Inbox tabs are not on a desk (the mock-up has neither). A reply can still be written down from a house's full sheet.

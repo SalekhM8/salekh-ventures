@@ -81,7 +81,7 @@ export function openClientDb(label, { passwords = PASSWORDS } = {}) {
       return {
         tenantId, slug, businessId: floor.business_id, room: `${floor.slug}:property`,
         ownerId: members.find((m) => m.role === "owner").member_id,
-        clientId: members.find((m) => m.role === "approver").member_id,
+        clientId: members.find((m) => m.role === "approver")?.member_id ?? null,
         ...pools,
       };
     },

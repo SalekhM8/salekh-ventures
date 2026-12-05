@@ -6,7 +6,7 @@ import { isUuid } from "./control/db.js";
 import { canonicalJson, hashPayload } from "./control/hash.js";
 import { defaultMigrationsDir, migrate } from "./migrate.js";
 import { adoptNewDefaults, BUILT_IN_TYPE_IDS, DEFAULTS_VERSION, parseOutreachSettings, toStoredForm } from "./outreach/settings.js";
-import { clientProfileProblems, profileFromEnv, type TenantProfile } from "./profile.js";
+import { clientProfileProblems, deskFromEnv, profileFromEnv, type TenantProfile } from "./profile.js";
 import { seed, type CarriedConfig } from "./seed.js";
 
 /**
@@ -112,6 +112,8 @@ export interface BootstrapOptions {
   profile?: TenantProfile;
   clientName?: string | undefined;
   clientEmail?: string | undefined;
+  /** The owner's own desk: a property-client tenant with no client, where the owner decides and approves. */
+  desk?: boolean;
   /**
    * Close the database to every login but the three made here (and its owner): CONNECT is taken away from PUBLIC.
    * Without this, any login on the same Postgres server can connect to any database on it, and the White House
@@ -346,6 +348,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
       connectionString: options.adminUrl, tenantId: options.tenantId, tenantSlug: options.tenantSlug, tenantName: options.tenantName,
       ownerName: options.ownerName, ownerEmail: options.ownerEmail, ...(carried ? { carried } : {}),
       ...(options.profile ? { profile: options.profile } : {}), clientName: options.clientName, clientEmail: options.clientEmail,
+      ...(options.desk ? { desk: true } : {}),
     });
     if (forClient) {
       const who = (await client.query("select member_id, role from members where tenant_id = $1 and status = 'active' order by created_at", [seeded.tenantId])).rows;
@@ -412,6 +415,7 @@ export async function bootstrapFromEnv(env: Env, log: (line: string) => void = c
       tenantId: env.WH_TENANT_ID as string, tenantSlug: env.WH_TENANT_SLUG ?? "salekh", tenantName: env.WH_TENANT_NAME ?? "Salekh",
       ownerName: env.WH_OWNER_NAME, ownerEmail: env.WH_OWNER_EMAIL, carried,
       profile, clientName: env.WH_CLIENT_NAME, clientEmail: env.WH_CLIENT_EMAIL,
+      ...(deskFromEnv(env) ? { desk: true } : {}),
       ...(env.WH_DB_LOCK === "1" ? { lockDatabase: true } : {}),
       ...(env.MIGRATIONS_DIR ? { migrationsDir: env.MIGRATIONS_DIR } : {}),
       ...(env.WH_OUTREACH_SETTINGS_PATCH ? { settingsPatch: env.WH_OUTREACH_SETTINGS_PATCH } : {}),
@@ -420,6 +424,12 @@ export async function bootstrapFromEnv(env: Env, log: (line: string) => void = c
       // Only for running two houses on one database server (as the tests do). The server leaves it unset.
       ...(env.WH_DB_ROLE_PREFIX ? { rolePrefix: env.WH_DB_ROLE_PREFIX } : {}),
     });
+    if (profile === "property-client" && deskFromEnv(env)) {
+      log(`bootstrap: ${result.migrationsApplied.length} migrations applied, ${result.roles.length} logins set, tenant ready (the owner's own desk: one Property room, no client, the owner decides and approves)`);
+      // An id, not a secret: the site is told it in HOUSE_MEMBERS.
+      log(`members of this tenant: owner ${result.members?.owner ?? "none"}`);
+      return result;
+    }
     if (profile === "property-client") {
       log(`bootstrap: ${result.migrationsApplied.length} migrations applied, ${result.roles.length} logins set, tenant ready (property client: one Property room, the client approves)`);
       // Ids, not secrets: the site is told these two (the owner's in HOUSE_MEMBERS, the client's when their account is approved).

@@ -11,6 +11,8 @@
      the owner, on the owner's own tenant   the house's routes, as before
      the owner, on a client's tenant        read everything there; import the list; the letter wording; prepare
                                             drafts; the kill switch. Not the client's own decisions or approvals
+     the owner, on their own desk           everything a client and an owner may do in a Property room (there is no
+                                            client there: the owner decides), the desk's own list, and a grade of works
      a client                               their Property room and its leads, answers to their own approvals, their summaries
                                             and outputs, their own settings, and stopping everything. Nothing else
 
@@ -18,7 +20,7 @@
 
 import type { Identity } from "./houseAuth";
 import type { HouseAccounts } from "./houseAccounts";
-import { identitiesFor, ownerTenant, runnerFor, type Env } from "./houseMembers";
+import { deskTenant, identitiesFor, ownerTenant, runnerFor, type Env } from "./houseMembers";
 
 type Method = "GET" | "POST";
 type Rule = [Method | "ANY", RegExp];
@@ -113,6 +115,12 @@ const OWNER_ON_CLIENT: Rule[] = [
   rule("POST", `v1/rooms/${ROOM}/run`),
 ];
 
+/** The owner's own desk: its list, and the works the owner says a house needs. */
+const DESK: Rule[] = [
+  rule("GET", "v1/property/desk"),
+  rule("POST", `v1/property/houses/${ID}/grade`),
+];
+
 const IMPORT = "v1/property/import";
 const MAX_BODY = 64 * 1024;
 const MAX_IMPORT_BODY = 1024 * 1024;
@@ -130,7 +138,10 @@ function rulesFor(identity: Identity, env: Env): Rule[] {
   // Signed up and not approved: nothing at all. No path is theirs, so no runner is ever asked anything for them.
   if (identity.role === "pending") return [];
   if (identity.role === "client") return identity.tenant === ownerTenant(env) ? [] : [...PROPERTY_SHARED, ...CLIENT_ONLY];
-  return identity.tenant === ownerTenant(env) ? OWNER_HOUSE : [...PROPERTY_SHARED, ...OWNER_ON_CLIENT];
+  if (identity.tenant === ownerTenant(env)) return OWNER_HOUSE;
+  // The owner's own desk has no client: the owner is the one who decides there, so the client's own routes are theirs too.
+  if (identity.tenant === deskTenant(env)) return [...PROPERTY_SHARED, ...OWNER_ON_CLIENT, ...CLIENT_ONLY, ...DESK];
+  return [...PROPERTY_SHARED, ...OWNER_ON_CLIENT];
 }
 
 /** May this person ask this of their tenant's runner? `path` is the joined path, already decoded. */

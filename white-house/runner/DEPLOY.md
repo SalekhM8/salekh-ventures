@@ -422,3 +422,19 @@ Carried out from this branch at commit 85adfaf, by the steps above:
 - Site: `HOUSE_MEMBERS`, `WH_RUNNER_URL_MIKE`, `WH_API_TOKEN_MIKE` added (Production). A push to main did not start a build; the site was deployed with `vercel --prod` from the branch.
 - Leads: 14,677 loaded as `leads_2026-12-04`, counts match the file. Area label set to "North West".
 - NOT done: backups switched on for `Postgres-8il1`; the pre-flight (it needs the session secret and an approved client); steps 5 and 7 (the client signs up, the owner approves and reads the room).
+
+
+---
+
+# The owner's own desk  (added 5 Dec 2026)
+
+The owner's own Property room, for sourcing. It is set up exactly as a client's service above (its own Postgres service, its own runner service built from `Dockerfile.client`, its own token and passwords), with these differences:
+
+| Where | What |
+|---|---|
+| The desk's runner | `WH_PROPERTY_DESK` = `1`. **Do not set `WH_CLIENT_NAME` or `WH_CLIENT_EMAIL`**: a desk has no client and refuses to start with either. Its log says `tenant ready (the owner's own desk: one Property room, no client, the owner decides and approves)` and names one member, the owner. |
+| The site | `HOUSE_DESK_TENANT` = the desk's slug. `HOUSE_MEMBERS` gains the owner on that tenant with the owner id from the desk runner's log, role `owner`. `WH_RUNNER_URL_<SLUG>` and `WH_API_TOKEN_<SLUG>` as for a client. |
+
+With that, the owner on the desk's tenant is given the client's own routes too (Interested, Pass, the yes, the settings, the wording), the desk's list and the grade. On every other tenant nothing changes. Leads are loaded with `npm run import-leads` as for a client, with the owner id from the desk runner's log. `e2e/desk-local.mjs` runs the whole path locally.
+
+Migration 0030 (`property_grades`) is applied by any runner started from this branch; a runner left on an older build is unaffected, and is simply never asked for the desk's routes.

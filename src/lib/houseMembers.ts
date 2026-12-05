@@ -7,6 +7,9 @@
                    A client is listed for their own tenant only, never for the owner's.
                    A list that cannot be read lets NOBODY in: it never falls back to anything.
    HOUSE_OWNER_TENANT   the owner's own tenant's slug. Default "salekh".
+   HOUSE_DESK_TENANT    the slug of the owner's OWN Property room (their sourcing desk), when there is one. It is a
+                        tenant like a client's, with its own runner, but it has no client: the owner is the one who
+                        decides there. Not set: there is no desk.
    HOUSE_OWNER_EMAIL    used only while HOUSE_MEMBERS is not set at all: the one owner address, on the owner's own
                         tenant, exactly as sign-in worked before there were clients.
 
@@ -24,6 +27,12 @@ const TENANT = /^[a-z0-9][a-z0-9-]{0,59}$/;
 const EMAIL = /^[a-z0-9][a-z0-9._%+'-]*@[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 
 export const ownerTenant = (env: Env): string => (env.HOUSE_OWNER_TENANT && TENANT.test(env.HOUSE_OWNER_TENANT) ? env.HOUSE_OWNER_TENANT : "salekh");
+
+/** The owner's own desk's tenant, or null. Never the owner's own house, and never "pending". */
+export const deskTenant = (env: Env): string | null => {
+  const slug = env.HOUSE_DESK_TENANT;
+  return slug && TENANT.test(slug) && slug !== ownerTenant(env) && slug !== "pending" ? slug : null;
+};
 
 /** An address as typed, made comparable: trimmed, lower case. null when it is not an address. */
 export function addressKey(email: unknown): string | null {

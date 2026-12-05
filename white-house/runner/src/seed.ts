@@ -2,7 +2,7 @@ import { pathToFileURL } from "node:url";
 import pg from "pg";
 import { propertyActions } from "./control/action-types.js";
 import { ENGLISH_PLACES, parseOutreachSettings, toStoredForm } from "./outreach/settings.js";
-import { profileFromEnv, type TenantProfile } from "./profile.js";
+import { deskFromEnv, profileFromEnv, type TenantProfile } from "./profile.js";
 
 /**
  * Seed tenant one: the tenant, its owner, the four floors with their launch
@@ -99,6 +99,11 @@ export interface SeedInput {
   /** The client, for the property-client profile. A real person: from the environment, never from this file. */
   clientName?: string;
   clientEmail?: string;
+  /**
+   * The owner's own desk: a property-client tenant with NO client. The owner is the one who decides and approves
+   * there (their member row may approve), and no approver is made.
+   */
+  desk?: boolean;
 }
 
 /** A client's one floor: `<tenant slug>-property`, with one room. */
@@ -126,7 +131,10 @@ export async function seed(input: SeedInput): Promise<{ tenantId: string; tenant
   if (!/^[a-z0-9][a-z0-9-]*$/.test(input.tenantSlug)) throw new Error("the tenant slug must be lower case letters, digits and hyphens");
   const profile = input.profile ?? "house";
   if (profile !== "house" && profile !== "property-client") throw new Error("the tenant profile must be house or property-client");
-  if (profile === "property-client") {
+  const desk = input.desk === true;
+  if (desk && profile !== "property-client") throw new Error("the owner's own desk is a property-client tenant");
+  if (desk && (input.clientName?.trim() || input.clientEmail?.trim())) throw new Error("the owner's own desk has no client: give no client name or email");
+  if (profile === "property-client" && !desk) {
     // The client is a real person too, and is the one who approves. Nobody is invented.
     if (!input.clientName?.trim()) throw new Error("WH_CLIENT_NAME is not set. The seed does not invent a client.");
     if (!input.clientEmail?.trim() || !LOOKS_LIKE_EMAIL.test(input.clientEmail.trim())) throw new Error("WH_CLIENT_EMAIL is not set, or is not an email address. The seed does not invent a client.");
@@ -154,9 +162,10 @@ export async function seed(input: SeedInput): Promise<{ tenantId: string; tenant
     const owner = await client.query("select 1 from members where tenant_id = $1 and role = 'owner' limit 1", [tenantId]);
     if (owner.rows.length === 0) {
       // On a client's tenant the owner can see everything, change settings and stop everything, and approves nothing.
+      // On the owner's own desk there is no client: the owner approves, as in their own house.
       await client.query(
         "insert into members (tenant_id, display_name, email, role, may_approve) values ($1, $2, $3, 'owner', $4)",
-        [tenantId, input.ownerName.trim(), input.ownerEmail.trim(), profile === "house"],
+        [tenantId, input.ownerName.trim(), input.ownerEmail.trim(), profile === "house" || desk],
       );
     }
     if (profile === "property-client") {
@@ -252,13 +261,16 @@ export async function seed(input: SeedInput): Promise<{ tenantId: string; tenant
  * Like the rest of the seed it only adds what is missing.
  */
 async function seedPropertyClient(client: pg.Client, tenantId: string, input: SeedInput): Promise<void> {
-  const email = (input.clientEmail as string).trim();
-  const known = await client.query("select 1 from members where tenant_id = $1 and lower(email) = lower($2) limit 1", [tenantId, email]);
-  if (known.rows.length === 0) {
-    await client.query(
-      "insert into members (tenant_id, display_name, email, role, may_approve) values ($1, $2, $3, 'approver', true)",
-      [tenantId, (input.clientName as string).trim(), email],
-    );
+  // The owner's own desk has no client: nobody is added.
+  if (input.desk !== true) {
+    const email = (input.clientEmail as string).trim();
+    const known = await client.query("select 1 from members where tenant_id = $1 and lower(email) = lower($2) limit 1", [tenantId, email]);
+    if (known.rows.length === 0) {
+      await client.query(
+        "insert into members (tenant_id, display_name, email, role, may_approve) values ($1, $2, $3, 'approver', true)",
+        [tenantId, (input.clientName as string).trim(), email],
+      );
+    }
   }
   const slug = propertyFloorSlug(input.tenantSlug);
   await client.query(
@@ -307,6 +319,7 @@ if (isMain) {
     profile: profileFromEnv(process.env),
     clientName: process.env.WH_CLIENT_NAME,
     clientEmail: process.env.WH_CLIENT_EMAIL,
+    ...(deskFromEnv(process.env) ? { desk: true } : {}),
   })
     .then(({ tenantId, tenantSlug }) => {
       console.log(`Seeded tenant "${tenantSlug}".`);

@@ -571,6 +571,22 @@ Two more query names:
 
 `GET /v1/property/pipeline` has nine stages: `replied` (the owner or the agent came back about the house, and it has no viewing and nothing waiting) stands between `email_approved` and `viewing_booked` in the answer, and is tried after `viewing_booked` and before `email_approved`. A reply the client wrote down also puts a house in the pipeline. Each house gains `"needsReply": true | false`.
 
+## The sourcing desk  (added 5 Dec 2026, migration 0030)
+
+The owner's own Property room. It is a client's kind of service (`WH_TENANT_PROFILE=property-client`) started with `WH_PROPERTY_DESK=1`: no client is made, and the owner's own member row may approve, so the owner is the one who decides, grades and (in live mode) says yes. `WH_CLIENT_NAME` and `WH_CLIENT_EMAIL` must not be set there. Everything else about a client's service holds: its own database, a member on every call, nothing of the house beside it.
+
+### The evidence a lead may carry
+
+A house for sale may carry, all optional: `profit_levels` (the profit at the price at each level of works: `label, works, profit, ret, low, high, stamp_duty, legal, selling, fees`, whole pounds, `low` and `high` being the profit with the done-up value 15% out either way), `seen_level` (which level's label the photos show, or null), `street` and `street_sales` (`{ d: "2025-03", n: "12", p: 175000 }`: sales of the same type on that street, at most 8). An unknown field inside any of them is refused, as everywhere in a lead. A house that is not for sale takes none of them.
+
+### GET /v1/property/desk
+
+`{ houses, total, shown }`. The houses for sale on the list whose profit rating is 3 or more, and any house for sale the person has graded or marked as interested whatever its rating, best first, at most 600. Each is `{ id, address, postcode, listingUrl, lead, decision, passReason, grade, hasNote }` with the lead whole. Read by anyone who may read the room. Personal data: none (a lead holds nothing about a person; the note's words are not here).
+
+### POST /v1/property/houses/:id/grade
+
+Body `{ "level": "light" | "full" | "heavy" | "none" }` and nothing else. The works a person says the house needs: one a house, changed in place; `none` takes it back. Answers `{ grade: { level, at } | null }`. Whoever may approve gives it (the client; on a desk, the owner): anyone else is answered 403 `not_permitted`. It changes no figure: the screens read the lead's own levels at that grade. `GET /v1/property/houses/:id` now also answers `grade`. Events `grade_saved` and `grade_taken_back`, fixed words, no payload.
+
 ## The weekly summary
 
 Written by plain code (no model) on **Fridays at 08:00 in the tenant's time zone** (Europe/London), from the room's own rows: viewings first (see below), houses on the short list and new this week, the leads (how many, for sale and not, new this week, no longer on the list, and how many at each likely-to-sell rating and each profit rating), the client's decisions with the reasons for each pass, emails sent, approved in dry run, drafted and failed, letters likewise, and money spent on titles and post. Replies are "not known": the room never reads the client's mailbox. It names houses by address, and never carries an owner's name or address, an agent's email address, or the words of any email or letter.

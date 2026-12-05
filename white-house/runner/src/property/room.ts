@@ -11,6 +11,7 @@ import { parseList, storeList, type ImportCounts } from "./import.js";
 import { createAuto } from "./auto.js";
 import { createBatches } from "./batches.js";
 import { createInbox, needsReply, noteOf, repliesOf, type NoteView, type ReplyView } from "./inbox.js";
+import { createDesk, gradeOf, type GradeView } from "./desk.js";
 import { createLeads, type Lead } from "./leads.js";
 import { createLetters, LETTER_ACTION, privacyWording, setAsideLetters, type LetterView } from "./letters.js";
 import { createNotices } from "./notices.js";
@@ -120,6 +121,8 @@ export function createProperty(deps: PropertyDeps) {
   const pipeline = createPipeline(deps, { enter });
   // The conversations, the replies the client writes down, and the client's own note on a house.
   const inbox = createInbox(deps, { enter });
+  // The sourcing desk: the houses worth a person's time with everything their list carries, and the works a person says each needs.
+  const desk = createDesk(deps, { enter });
 
   // ---- the list ----
 
@@ -207,7 +210,7 @@ export function createProperty(deps: PropertyDeps) {
   }
 
   /** One house: its sheet, every decision on it, its viewings, and every email and letter drafted for it. Personal data, on purpose. */
-  async function house(id: string): Promise<Answer<{ house: HouseView; decisions: DecisionView[]; messages: MessageView[]; letters: LetterView[]; replies: ReplyView[]; needsReply: boolean; note: NoteView | null }>> {
+  async function house(id: string): Promise<Answer<{ house: HouseView; decisions: DecisionView[]; messages: MessageView[]; letters: LetterView[]; replies: ReplyView[]; needsReply: boolean; note: NoteView | null; grade: GradeView | null }>> {
     const e = await enter();
     if (!e.ok) return e.answer;
     if (!isUuid(id)) return { status: 404 };
@@ -224,7 +227,7 @@ export function createProperty(deps: PropertyDeps) {
       return {
         status: 200 as const, house: viewHouse(row, decisions[0] ?? null, open, viewed), decisions, messages: await messages.list(t, id), letters: await letters.list(t, id, supplied),
         // What came back about it, as the client wrote it down, and the client's own note. Shown on this house's sheet and in the inbox, and nowhere else.
-        replies: await repliesOf(t, id, e.actor), needsReply: await needsReply(t, id), note: await noteOf(t, id),
+        replies: await repliesOf(t, id, e.actor), needsReply: await needsReply(t, id), note: await noteOf(t, id), grade: await gradeOf(t, id),
       };
     });
   }
@@ -445,6 +448,7 @@ export function createProperty(deps: PropertyDeps) {
     floor, importList, houses, house, decide, decisions, setAgent, suppress, setWording, summaries, writeWeekly, decideByApproval, tick, settings, suppressions,
     importLeads: leads.importLeads, listLeads: leads.list, countLeads: leads.counts, pipeline: pipeline.view, setArea,
     inbox: inbox.view, recordReply: inbox.record, correctReply: inbox.correct, removeReply: inbox.remove, dealtWith: inbox.dealtWith, saveNote: inbox.saveNote,
+    desk: desk.list, saveGrade: desk.saveGrade,
     prepareBatch: batches.prepare, viewBatch: batches.view, listBatches: batches.list, decideBatch: batches.decide,
     saveSettings: guarded(auto.save), confirmTemplate: guarded(templates.confirm),
     createMessage: guarded(messages.create), editMessage: guarded(messages.edit), decideMessage: guarded(messages.decide),
