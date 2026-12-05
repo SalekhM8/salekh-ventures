@@ -33,6 +33,15 @@ const bestSale = (x: Lead) => ((x.street_sales ?? []).length > 0 ? Math.max(...(
 const aboveStreet = (x: Lead) => { const b = bestSale(x); return typeof x.done_up_value === "number" && b !== null && x.done_up_value >= 1.25 * b; };
 const lower = (label: string) => (label === "Full refurbishment" ? "a full refurbishment" : label.toLowerCase());
 
+/** What the photo read left open: a different type or size from the records, a lease with no years given, how it is built. */
+function openQuestions(x: Lead): string[] {
+  const out = (x.cautions ?? []).filter((c) => c.startsWith("Open question: ")).map((c) => c.slice("Open question: ".length));
+  const held = /Held at \d: (.+?)$/.exec(x.profit_basis)?.[1];
+  return out.length === 0 && held ? [held] : out;
+}
+/** The same in a few words, for a row of the list. */
+const shortly = (q: string) => (/type of house/.test(q) ? "a different type of house from the records" : /floor area/.test(q) ? "a different size from the records" : /leasehold/.test(q) ? "the lease length is not given" : /how the house is built/.test(q) ? "how it is built is not known" : q.split(/[;,]/)[0]);
+
 /** Which level of works the figures are read at: the person's own grade if they gave one, else what the photos show. */
 function levelOf(h: DeskHouse): { label: string | null; mine: boolean } {
   const levels = h.lead.most_to_pay_levels ?? [];
@@ -69,9 +78,9 @@ function checksOf(h: DeskHouse): Check[] {
   out.push([typeof x.done_up_value === "number" && sales.length >= 2 && !aboveStreet(x), "Its own street backs the value", best !== null ? `${sales.length} ${sales.length === 1 ? "sale" : "sales"} of this type on ${street} since 2022, the best at ${gbp(best)}` : `No sale of this type on ${street} since 2022`]);
   if (isAuction(x)) out.push([false, "Legal pack read", "Not read yet"]);
   out.push([Boolean(x.seen_note), "Still for sale", x.seen_note ? "On the page when it was read" : "Not checked"]);
-  // A rating held back for a question the page left open (a lease with no years given, how it is built) is a check not done.
-  const held = /Held at \d: (.+?)\.?$/.exec(x.profit_basis)?.[1] ?? null;
-  if (held) out.push([false, "No open question on the page", cap(held.split(";")[0])]);
+  // A question the page left open (a different type or size from the records, a lease with no years, how it is built) is a check not done.
+  const open = openQuestions(x);
+  if (open.length > 0) out.push([false, "No open question on the page", open.map((q) => cap(shortly(q))).join(". ")]);
   return out;
 }
 
@@ -79,6 +88,9 @@ function headline(h: DeskHouse): string {
   const x = h.lead;
   const levels = x.most_to_pay_levels ?? [];
   if (typeof x.done_up_value !== "number" || levels.length === 0) return "No figure we stand behind";
+  // A question the photo read left open comes before any figure.
+  const open = openQuestions(x);
+  if (open.length > 0) return `Check first: ${shortly(open[0])}`;
   if (isAuction(x)) { const c = levelOf(h).label === null ? null : ceilingOf(h); return c !== null ? `Bid up to ${gbp(c)}` : `Not seen: ceiling ${gbp(ends(levels).low)} to ${gbp(ends(levels).high)}`; }
   const p = profitAt(h);
   if (!p) return `Most to pay ${gbp(ends(levels).low)} to ${gbp(ends(levels).high)}`;
@@ -95,14 +107,18 @@ function claimOf(h: DeskHouse): string {
   const levels = x.most_to_pay_levels ?? [];
   const price = typeof x.price === "number" ? gbp(x.price) : "";
   if (typeof x.done_up_value !== "number" || levels.length === 0) return `${isAuction(x) ? "Guide" : "Asking"} ${price}. We do not stand behind a profit figure here: see why below.`;
+  const open = openQuestions(x);
+  const first = open.length > 0 ? ` Check first: ${open[0]}` : "";
   if (isAuction(x)) {
     const c = levelOf(h).label === null ? null : ceilingOf(h);
+    if (c !== null && first) return `Guide ${price}, which is only where bidding starts. On the records your ceiling is ${gbp(c)}.${first}`;
     return c !== null ? `Guide ${price}, which is only where bidding starts. Your ceiling is ${gbp(c)}: at that price the numbers leave your 20%.${unbacked(x)}`
       : `Guide ${price}, which is only where bidding starts. Nobody has looked inside yet: your ceiling runs from ${gbp(ends(levels).low)} with heavy works to ${gbp(ends(levels).high)} with light. Look, then choose the works below.`;
   }
   const p = profitAt(h);
   if (!p) return `Asking ${price}. The most to pay runs from ${gbp(ends(levels).low)} to ${gbp(ends(levels).high)} by the works it needs.`;
   if (levelOf(h).label === null) return `Asking ${price}. Nobody has looked inside yet, so no profit is claimed. Open the listing, look, and choose the works below: the table shows what each level would leave if our done-up figure holds.`;
+  if (first) return `Asking ${price}. On the records it would ${p.profit >= 0 ? "make" : "lose"} about ${gbp(Math.abs(p.profit))} with ${lower(p.label)}.${first}`;
   return `Asking ${price}. After every cost you would ${p.profit >= 0 ? "make" : "lose"} about ${gbp(Math.abs(p.profit))} with ${lower(p.label)}.${unbacked(x)}`;
 }
 
