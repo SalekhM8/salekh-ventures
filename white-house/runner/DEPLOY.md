@@ -438,3 +438,12 @@ The owner's own Property room, for sourcing. It is set up exactly as a client's 
 With that, the owner on the desk's tenant is given the client's own routes too (Interested, Pass, the yes, the settings, the wording), the desk's list and the grade. On every other tenant nothing changes. Leads are loaded with `npm run import-leads` as for a client, with the owner id from the desk runner's log. `e2e/desk-local.mjs` runs the whole path locally.
 
 Migration 0030 (`property_grades`) is applied by any runner started from this branch; a runner left on an older build is unaffected, and is simply never asked for the desk's routes.
+
+## Done on 6 Dec 2026: the owner's own desk
+
+Carried out from this branch at commit ca204cf, after the owner's yes to the two new services:
+- New Postgres service `Postgres-l691`; new runner service `runner-desk` (variables as for a client's service, with `WH_PROPERTY_DESK=1`, slug `desk`, no client variables, `RAILWAY_DOCKERFILE_PATH=Dockerfile.client`, `WH_PROPERTY_MODE=dry_run`). Its log: `30 migrations applied`, "the owner's own desk", one member (the owner), DRY RUN, listening. Address `https://runner-desk-production-fa6a3060.up.railway.app`. `/health` ok; `/v1/house` 401 with its token and no member.
+- Leads: 4,237 loaded as `leads_2026-12-05`, counts match the file; area set to "Sourcing desk"; the desk lists 109 houses.
+- Site: `HOUSE_DESK_TENANT=desk`, `WH_RUNNER_URL_DESK`, `WH_API_TOKEN_DESK` added and `HOUSE_MEMBERS` given a third entry (the owner on `desk`); deployed with `vercel --prod`. The owner's and the first client's runners were not redeployed (still on the build before migration 0030; nothing asks them for the desk's routes).
+- A slip, put right before the deploy: a script step that failed was followed by the removal of `HOUSE_MEMBERS`, so the list was rebuilt from what is known (the owner on `salekh`, `mike` and `desk`) and checked with the site's own reader before it was set again. Any entry added by hand since 4 Dec would have been lost: there was none on record.
+- NOT done: backups for `Postgres-l691`; a look at the live room signed in as the owner (it needs his own sign-in link).
