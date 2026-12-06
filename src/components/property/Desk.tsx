@@ -16,8 +16,8 @@ import { useCallback, useEffect, useState } from "react";
 import { api, cap, count, gbp, Head, Seg, why, type DeskHouse, type DeskList, type Detail, type Grade, type Lead, type Level, type ProfitLevel } from "./common";
 import { Notes } from "./LeadSheet";
 
-type Filter = "all" | "seen" | "sale" | "auc" | "short" | "passed";
-const CHIPS = [["all", "To vet"], ["seen", "Photos read"], ["sale", "For sale"], ["auc", "Auction"], ["short", "Shortlist"]] as const;
+type Filter = "all" | "sale" | "auc" | "short" | "passed" | "unread";
+const CHIPS = [["all", "To vet"], ["sale", "For sale"], ["auc", "Auction"], ["short", "Shortlist"]] as const;
 const GRADES = [["light", "Light"], ["full", "Full"], ["heavy", "Heavy"]] as const;
 const AT: Record<Grade, number> = { light: 0, full: 1, heavy: 2 };
 /** Rows of the list to a page: few enough that the sheet is never far below them on a phone. */
@@ -27,6 +27,8 @@ const money = (n: number) => (n < 0 ? `−${gbp(-n)}` : gbp(n));
 const hundreds = (n: number) => gbp(Math.round(n / 100) * 100);
 const month = (d: string) => new Date(`${d}-01T12:00:00Z`).toLocaleDateString("en-GB", { month: "short", year: "numeric" });
 const isAuction = (x: Lead) => x.price_kind === "auction guide";
+/** The day a lot sells, as a number to sort by; a house with no auction day sorts after those that have one. */
+const auctionDay = (x: Lead) => { const t = Date.parse(/(\d{1,2} [A-Z][a-z]+ \d{4})/.exec((x.why ?? []).find((w) => w.startsWith("Auction: ")) ?? "")?.[1] ?? ""); return Number.isNaN(t) ? Number.MAX_SAFE_INTEGER : t; };
 const lineOf = (x: Lead, start: string) => (x.why ?? []).find((w) => w.startsWith(start)) ?? null;
 const bestSale = (x: Lead) => ((x.street_sales ?? []).length > 0 ? Math.max(...(x.street_sales ?? []).map((s) => s.p)) : null);
 /** Our done-up figure sits a quarter or more above anything its own street has sold for. */
@@ -267,6 +269,7 @@ function DeskSheet({ h, reload, openFull }: { h: DeskHouse; reload: () => Promis
         <div className="actions">
           <button type="button" className="btn primary" disabled={busy || h.decision === "interested"} onClick={() => void act("decision", { decision: "interested" })}>Worth a viewing</button>
           <button type="button" className="btn" disabled={busy || h.decision === "pass"} onClick={() => setPassing(true)}>Not a deal</button>
+          {seen.length > 0 && valued && <a className="btn" style={{ textDecoration: "none" }} href={`/house/property/deal?house=${h.id}`} target="_blank" rel="noreferrer">Deal sheet</a>}
           <button type="button" className="linkbtn" onClick={() => openFull(h.id)}>Viewings and emails for this house</button>
         </div>
       )}
@@ -307,13 +310,17 @@ export function Desk({ active, turn, changed, openFull, loaded, initial = null }
     setPlaced(true);
     const linked = all.find((h) => h.id === initial);
     if (linked?.decision) setFilter(linked.decision === "interested" ? "short" : "passed");
+    else if (linked && (linked.lead.seen ?? []).length === 0) setFilter("unread");
   }
   const read = (h: DeskHouse) => (h.lead.seen ?? []).length > 0;
-  // Photos read first, then the better rated, then the list's own order.
-  const ordered = [...all].sort((a, b) => Number(read(b)) - Number(read(a)) || b.lead.profit_rating - a.lead.profit_rating || a.lead.rank - b.lead.rank);
-  const undecided = ordered.filter((h) => h.decision === null);
+  // Nothing open against it first, then the better rated, then the soonest auction, then the list's own order.
+  const clear = (h: DeskHouse) => openQuestions(h.lead).length === 0;
+  const ordered = [...all].sort((a, b) => Number(clear(b)) - Number(clear(a)) || b.lead.profit_rating - a.lead.profit_rating || auctionDay(a.lead) - auctionDay(b.lead) || a.lead.rank - b.lead.rank);
+  // The desk is for houses that are finished: photos read. One nobody has read waits off the desk until it has been.
+  const undecided = ordered.filter((h) => h.decision === null && read(h));
+  const waiting = ordered.filter((h) => h.decision === null && !read(h));
   const rows = filter === "short" ? ordered.filter((h) => h.decision === "interested") : filter === "passed" ? ordered.filter((h) => h.decision === "pass")
-    : undecided.filter((h) => filter === "all" || (filter === "seen" ? read(h) : isAuction(h.lead) === (filter === "auc")));
+    : filter === "unread" ? waiting : undecided.filter((h) => filter === "all" || isAuction(h.lead) === (filter === "auc"));
   const passed = all.filter((h) => h.decision === "pass").length;
   const short = all.filter((h) => h.decision === "interested").length;
 
@@ -329,12 +336,13 @@ export function Desk({ active, turn, changed, openFull, loaded, initial = null }
     window.history.replaceState(null, "", `/house/property?tab=desk&house=${id}`);
     if (window.matchMedia("(max-width:900px)").matches) requestAnimationFrame(() => document.getElementById("card")?.scrollIntoView({ behavior: "smooth", block: "start" }));
   };
-  const seenCount = undecided.filter(read).length;
+  const clean = undecided.filter(clear).length;
   const lede = problem ? problem : !list ? "Loading your desk…"
     : all.length === 0 ? "Nothing is on your desk yet."
-    : `${count(undecided.length)} ${undecided.length === 1 ? "house" : "houses"} to vet${loaded ? `, from the list loaded on ${loaded}` : ""}. ${count(seenCount)} ${seenCount === 1 ? "has" : "have"} had ${seenCount === 1 ? "its" : "their"} photos read, and ${count(short)} ${short === 1 ? "is" : "are"} on your shortlist. Each shows its evidence; nothing is a deal until you have checked it.`;
+    : `${count(undecided.length)} ${undecided.length === 1 ? "house" : "houses"} with photos read${loaded ? `, from the list loaded on ${loaded}` : ""}: ${count(clean)} with nothing open against ${clean === 1 ? "it" : "them"}, ${count(undecided.length - clean)} to check first. ${count(short)} ${short === 1 ? "is" : "are"} on your shortlist.${waiting.length > 0 ? ` ${count(waiting.length)} more wait for their photos to be read and are kept off the desk until they are.` : ""}`;
   const tally = !list ? "" : filter === "short" ? `${count(rows.length)} on your shortlist: the houses you marked worth a viewing.`
     : filter === "passed" ? `${count(rows.length)} marked not a deal.`
+    : filter === "unread" ? `${count(rows.length)} not read yet. Nothing here is checked: open one only if you want to look yourself.`
     : `${count(rows.length)} to vet. Nothing here is a deal until the checks on the right are done.`;
 
   if (!active) return null;
@@ -345,7 +353,7 @@ export function Desk({ active, turn, changed, openFull, loaded, initial = null }
         <section className="two">
           <div className="side">
             <div className="filters">
-              <Seg items={CHIPS} value={filter === "passed" ? null : filter} onChange={(f) => { setFilter(f); setPage(1); }} label="Which houses" watch={`${active}-${short}`} />
+              <Seg items={CHIPS} value={filter === "passed" || filter === "unread" ? null : filter} onChange={(f) => { setFilter(f); setPage(1); }} label="Which houses" watch={`${active}-${short}`} />
             </div>
             <div className="glass" style={{ padding: 10 }}>
               <div className="list" role="list">
@@ -373,7 +381,8 @@ export function Desk({ active, turn, changed, openFull, loaded, initial = null }
                 </div>
               )}
               {list.total > list.shown && <p className="small" style={{ margin: "6px 8px 4px" }}>The best {count(list.shown)} of {count(list.total)} are shown.</p>}
-              {filter === "passed" ? <p style={{ margin: "8px 8px 6px" }}><button type="button" className="linkbtn" onClick={() => { setFilter("all"); setPage(1); }}>Back to the houses to vet</button></p>
+              {filter !== "unread" && waiting.length > 0 && <p className="small" style={{ margin: "8px 8px 6px" }}>{count(waiting.length)} not read yet. <button type="button" className="linkbtn" style={{ fontSize: "inherit" }} onClick={() => { setFilter("unread"); setPage(1); }}>Show them</button></p>}
+              {filter === "passed" || filter === "unread" ? <p style={{ margin: "8px 8px 6px" }}><button type="button" className="linkbtn" onClick={() => { setFilter("all"); setPage(1); }}>Back to the houses to vet</button></p>
                 : passed > 0 && <p className="small" style={{ margin: "8px 8px 6px" }}>{count(passed)} marked not a deal. <button type="button" className="linkbtn" style={{ fontSize: "inherit" }} onClick={() => { setFilter("passed"); setPage(1); }}>Show them</button></p>}
             </div>
           </div>

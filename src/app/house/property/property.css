@@ -167,5 +167,9 @@
 .prop .ticks li{display:grid;grid-template-columns:22px 1fr;gap:8px;align-items:start}
 .prop .ticks b{font:600 13px/1.5 var(--f)}
 .prop .ticks .no{color:var(--muted)}
+/* The deal sheet: one page, narrower, and printed without its button. */
+.prop .deal{max-width:860px}
+.prop .deal .bar{display:flex;align-items:center;justify-content:space-between;gap:12px}
+@media print{.prop .noprint{display:none!important} .prop .deal{gap:14px} .prop .deal .sheet{padding:18px;gap:16px} .prop .glass,.prop .inset{box-shadow:none}}
 /* The room uses the ordinary pointer: the rest of the site's own pointer ring is put away here. */
 body:has(.prop) .pointer-events-none.fixed.mix-blend-difference{display:none!important}

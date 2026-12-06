@@ -225,6 +225,12 @@ async function main() {
       if (!route && !house) continue;
       await shoot(name, route ?? `/house/property?tab=desk&house=${house.id}`, [6400, 2600]);
     }
+    const forDeal = pick((h) => (h.lead.seen ?? []).length > 0 && (h.lead.profit_levels ?? []).length > 0 && h.lead.seen_level);
+    if (forDeal) {
+      const deal = await http(me, "GET", `/house/property/deal?house=${forDeal.id}`);
+      assert.equal(deal.status, 200);
+      await shoot("desk-09-deal-sheet", `/house/property/deal?house=${forDeal.id}`, [3600, 1900]);
+    }
     await shoot("desk-07-leads-tab", "/house/property?tab=leads", [5200, 2400]);
     await shoot("desk-08-pipeline", "/house/property?tab=pipeline", [2400, 1600]);
     proxy.close();
