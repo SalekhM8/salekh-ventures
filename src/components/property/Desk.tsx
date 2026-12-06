@@ -17,7 +17,7 @@ import { api, cap, count, gbp, Head, Seg, why, type DeskHouse, type DeskList, ty
 import { Notes } from "./LeadSheet";
 
 type Filter = "all" | "sale" | "auc" | "short" | "passed" | "unread";
-const CHIPS = [["all", "To vet"], ["sale", "For sale"], ["auc", "Auction"], ["short", "Shortlist"]] as const;
+const CHIPS = [["all", "To vet"], ["unread", "Needs your eyes"], ["sale", "For sale"], ["auc", "Auction"], ["short", "Shortlist"]] as const;
 const GRADES = [["light", "Light"], ["full", "Full"], ["heavy", "Heavy"]] as const;
 const AT: Record<Grade, number> = { light: 0, full: 1, heavy: 2 };
 /** Rows of the list to a page: few enough that the sheet is never far below them on a phone. */
@@ -316,9 +316,11 @@ export function Desk({ active, turn, changed, openFull, loaded, initial = null }
   // Nothing open against it first, then the better rated, then the soonest auction, then the list's own order.
   const clear = (h: DeskHouse) => openQuestions(h.lead).length === 0;
   const ordered = [...all].sort((a, b) => Number(clear(b)) - Number(clear(a)) || b.lead.profit_rating - a.lead.profit_rating || auctionDay(a.lead) - auctionDay(b.lead) || a.lead.rank - b.lead.rank);
-  // The desk is for houses that are finished: photos read. One nobody has read waits off the desk until it has been.
-  const undecided = ordered.filter((h) => h.decision === null && read(h));
-  const waiting = ordered.filter((h) => h.decision === null && !read(h));
+  // A house is finished once someone has seen inside: our reader, or the owner (who then says what works it needs).
+  // One nobody has seen waits under "Needs your eyes": the listing is opened, looked at and graded, and it joins the rest.
+  const seenInside = (h: DeskHouse) => read(h) || h.grade !== null;
+  const undecided = ordered.filter((h) => h.decision === null && seenInside(h));
+  const waiting = ordered.filter((h) => h.decision === null && !seenInside(h));
   const rows = filter === "short" ? ordered.filter((h) => h.decision === "interested") : filter === "passed" ? ordered.filter((h) => h.decision === "pass")
     : filter === "unread" ? waiting : undecided.filter((h) => filter === "all" || isAuction(h.lead) === (filter === "auc"));
   const passed = all.filter((h) => h.decision === "pass").length;
@@ -339,10 +341,10 @@ export function Desk({ active, turn, changed, openFull, loaded, initial = null }
   const clean = undecided.filter(clear).length;
   const lede = problem ? problem : !list ? "Loading your desk…"
     : all.length === 0 ? "Nothing is on your desk yet."
-    : `${count(undecided.length)} ${undecided.length === 1 ? "house" : "houses"} with photos read${loaded ? `, from the list loaded on ${loaded}` : ""}: ${count(clean)} with nothing open against ${clean === 1 ? "it" : "them"}, ${count(undecided.length - clean)} to check first. ${count(short)} ${short === 1 ? "is" : "are"} on your shortlist.${waiting.length > 0 ? ` ${count(waiting.length)} more wait for their photos to be read and are kept off the desk until they are.` : ""}`;
+    : `${count(undecided.length)} ${undecided.length === 1 ? "house" : "houses"} seen inside${loaded ? `, from the list loaded on ${loaded}` : ""}: ${count(clean)} with nothing open against ${clean === 1 ? "it" : "them"}, ${count(undecided.length - clean)} to check first. ${count(short)} ${short === 1 ? "is" : "are"} on your shortlist.${waiting.length > 0 ? ` ${count(waiting.length)} more need your eyes: we could not see inside them.` : ""}`;
   const tally = !list ? "" : filter === "short" ? `${count(rows.length)} on your shortlist: the houses you marked worth a viewing.`
     : filter === "passed" ? `${count(rows.length)} marked not a deal.`
-    : filter === "unread" ? `${count(rows.length)} not read yet. Nothing here is checked: open one only if you want to look yourself.`
+    : filter === "unread" ? `${count(rows.length)} we could not see inside. Open the listing, look, and choose the works: the house then joins your desk with its figures.`
     : `${count(rows.length)} to vet. Nothing here is a deal until the checks on the right are done.`;
 
   if (!active) return null;
@@ -353,7 +355,7 @@ export function Desk({ active, turn, changed, openFull, loaded, initial = null }
         <section className="two">
           <div className="side">
             <div className="filters">
-              <Seg items={CHIPS} value={filter === "passed" || filter === "unread" ? null : filter} onChange={(f) => { setFilter(f); setPage(1); }} label="Which houses" watch={`${active}-${short}`} />
+              <Seg items={CHIPS} value={filter === "passed" ? null : filter} onChange={(f) => { setFilter(f); setPage(1); }} label="Which houses" watch={`${active}-${short}-${waiting.length}`} />
             </div>
             <div className="glass" style={{ padding: 10 }}>
               <div className="list" role="list">
@@ -381,8 +383,7 @@ export function Desk({ active, turn, changed, openFull, loaded, initial = null }
                 </div>
               )}
               {list.total > list.shown && <p className="small" style={{ margin: "6px 8px 4px" }}>The best {count(list.shown)} of {count(list.total)} are shown.</p>}
-              {filter !== "unread" && waiting.length > 0 && <p className="small" style={{ margin: "8px 8px 6px" }}>{count(waiting.length)} not read yet. <button type="button" className="linkbtn" style={{ fontSize: "inherit" }} onClick={() => { setFilter("unread"); setPage(1); }}>Show them</button></p>}
-              {filter === "passed" || filter === "unread" ? <p style={{ margin: "8px 8px 6px" }}><button type="button" className="linkbtn" onClick={() => { setFilter("all"); setPage(1); }}>Back to the houses to vet</button></p>
+              {filter === "passed" ? <p style={{ margin: "8px 8px 6px" }}><button type="button" className="linkbtn" onClick={() => { setFilter("all"); setPage(1); }}>Back to the houses to vet</button></p>
                 : passed > 0 && <p className="small" style={{ margin: "8px 8px 6px" }}>{count(passed)} marked not a deal. <button type="button" className="linkbtn" style={{ fontSize: "inherit" }} onClick={() => { setFilter("passed"); setPage(1); }}>Show them</button></p>}
             </div>
           </div>
