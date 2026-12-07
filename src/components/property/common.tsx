@@ -17,8 +17,11 @@ export interface Level { label: string; per_m2: number; works: number; max_price
 export interface ProfitLevel { label: string; works: number; profit: number; ret: number; low: number; high: number; stamp_duty: number; legal: number; selling: number; fees: number }
 export interface StreetSale { d: string; n: string; p: number }
 export type Grade = "light" | "full" | "heavy";
+/** The quick checks answered on a house, by name: see the Desk's questions. `works` is only ever "done_up" (a level of works is the grade). */
+export type CheckAnswers = Partial<{ status: string; works: "done_up"; flags: string[]; number: string; m2: number; lease: number; tenure: string; build: string; structural: string; premium: number }>;
+export interface Checks { answers: CheckAnswers; at: string }
 /** A house on the sourcing desk: its lead whole, and what the person has said about it. */
-export interface DeskHouse { id: string; address: string; postcode: string; listingUrl: string | null; lead: Lead; decision: "interested" | "pass" | null; passReason: string | null; grade: Grade | null; hasNote: boolean }
+export interface DeskHouse { id: string; address: string; postcode: string; listingUrl: string | null; lead: Lead; decision: "interested" | "pass" | null; passReason: string | null; grade: Grade | null; hasNote: boolean; checks?: Checks | null }
 export interface DeskList { houses: DeskHouse[]; total: number; shown: number }
 
 /** A lead as the list's maker wrote it: the two ratings with the reason for each, and what is known about the house. */

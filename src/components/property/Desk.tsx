@@ -10,13 +10,17 @@
    What the person does here is saved: the works they say it needs (the figures are then read at that level), a note,
    and "worth a viewing" or "not a deal". A house worth a viewing is on the shortlist and in the Pipeline.
 
+   Quick checks: on each house rated 3 (and each 2 that a quick look could lift) the few things to check on the listing
+   or the legal pack in a minute, as tap answers, saved with the house. The questions are the list maker's own
+   (strategy/property/code/leads/quick_checks.py, questions()); the works it needs is the grade above, or "already done up".
+
    Every figure is the list's own. Nothing is worked out here but which of the list's levels is being read. */
 
 import { useCallback, useEffect, useState } from "react";
-import { api, cap, count, gbp, Head, Seg, why, type DeskHouse, type DeskList, type Detail, type Grade, type Lead, type Level, type ProfitLevel } from "./common";
+import { api, cap, count, gbp, Head, Seg, when as timeOf, why, type CheckAnswers, type DeskHouse, type DeskList, type Detail, type Grade, type Lead, type Level, type ProfitLevel } from "./common";
 import { Notes } from "./LeadSheet";
 
-type Filter = "all" | "sale" | "auc" | "short" | "passed" | "unread";
+type Filter = "all" | "sale" | "auc" | "short" | "passed" | "unread" | "checks";
 const CHIPS = [["all", "To vet"], ["unread", "Needs your eyes"], ["sale", "For sale"], ["auc", "Auction"], ["short", "Shortlist"]] as const;
 const GRADES = [["light", "Light"], ["full", "Full"], ["heavy", "Heavy"]] as const;
 const AT: Record<Grade, number> = { light: 0, full: 1, heavy: 2 };
@@ -65,6 +69,53 @@ function ceilingOf(h: DeskHouse): number | null {
 }
 const ends = (levels: Level[]) => ({ low: Math.min(...levels.map((l) => l.max_price)), high: Math.max(...levels.map((l) => l.max_price)) });
 
+/* ---- Quick checks ---- */
+type Choices = readonly (readonly [string, string])[];
+interface Question { k: keyof CheckAnswers; t: string; o?: Choices; multi?: boolean; input?: "text" | "number"; hint?: string }
+const STATUS: Choices = [["yes", "Yes"], ["under_offer", "Sold STC or under offer"], ["gone", "Gone or withdrawn"]];
+const FLAGS: Choices = [["tenant", "Tenant in place"], ["cracks", "Cracks or subsidence"], ["non_standard", "Non-standard build"], ["flat_roof", "Flat roof"], ["none", "None"]];
+/** A 2 for profit that a quick look could lift: its reason says one of these. The same words as the runner's. */
+const LIFTABLE = /no house number|different size|no energy certificate/;
+const answersOf = (h: DeskHouse): CheckAnswers => h.checks?.answers ?? {};
+const doneUp = (h: DeskHouse) => answersOf(h).works === "done_up";
+const today = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); };
+
+/** The quick checks a house has, or null when it has none: for sale, rated 3 or more (or a 2 a quick look could lift), and not an auction already past. */
+function questionsOf(h: DeskHouse): Question[] | null {
+  const x = h.lead;
+  if (x.market !== "on" || x.profit_rating < 2 || (x.profit_rating === 2 && !LIFTABLE.test(x.profit_basis))) return null;
+  const day = auctionDay(x);
+  if (day !== Number.MAX_SAFE_INTEGER && day < today()) return null;
+  const text = [...(x.cautions ?? []), x.profit_basis].join(" ");
+  const q: Question[] = [{ k: "status", t: "Still available?", o: STATUS }];
+  // Nobody has read the photos: the works it needs (the grade above, or already done up) and what is on the page.
+  if ((x.seen ?? []).length === 0) {
+    q.push({ k: "works", t: "From the photos, how much work?" });
+    q.push({ k: "flags", t: "Any of these on the page or the photos?", o: FLAGS, multi: true });
+  }
+  if (/no house number/i.test(text)) q.push({ k: "number", t: "House number (from the listing, photos or floorplan)", input: "text" });
+  if (/different (floor area|size)|agent's size|agent's own figure|no energy certificate/.test(text)) q.push({ k: "m2", t: "Floor area on the floorplan, house only (m²)", input: "number", hint: x.fa ? `We use ${Math.round(x.fa)} m²` : undefined });
+  if (/leasehold/i.test(text) && /years/i.test(text)) q.push({ k: "lease", t: "Years left on the lease", input: "number" });
+  if (text.includes("both freehold and leasehold")) q.push({ k: "tenure", t: "Freehold or leasehold?", o: [["freehold", "Freehold"], ["leasehold", "Leasehold"]] });
+  if (/how the house is built|non-standard/.test(text)) q.push({ k: "build", t: "How is it built?", o: [["brick", "Brick"], ["non_standard", "Non-standard"], ["cant_tell", "Can't tell"]] });
+  if (/structural|subsidence|underpin/.test(text)) q.push({ k: "structural", t: "Engineer report or quote seen?", o: [["not_yet", "Not yet"], ["minor", "Yes: minor"], ["serious", "Yes: serious"]] });
+  if (isAuction(x)) q.push({ k: "premium", t: "Legal pack: extra buyer's fees beyond what we show (£, 0 if none)", input: "number" });
+  return q;
+}
+const isAnswered = (h: DeskHouse, q: Question) => {
+  if (q.k === "works") return h.grade !== null || doneUp(h);
+  const v = answersOf(h)[q.k];
+  return Array.isArray(v) ? v.length > 0 : v !== undefined && v !== null && v !== "";
+};
+/** How many of a house's quick checks are answered, of how many. null: it has none. */
+function quickTally(h: DeskHouse): { done: number; of: number } | null {
+  const q = questionsOf(h);
+  return q ? { done: q.filter((x) => isAnswered(h, x)).length, of: q.length } : null;
+}
+const quickOpen = (h: DeskHouse) => { const t = quickTally(h); return t !== null && t.done < t.of; };
+/** The order of the list maker's own page: auction lots rated 3, then houses for sale rated 3, then the 2s; soonest auction, then the list's order. */
+const quickGroup = (h: DeskHouse) => (h.lead.profit_rating >= 3 && isAuction(h.lead) ? 0 : h.lead.profit_rating >= 3 ? 1 : 2);
+
 type Check = [done: boolean, what: string, detail: string];
 function checksOf(h: DeskHouse): Check[] {
   const x = h.lead;
@@ -73,13 +124,16 @@ function checksOf(h: DeskHouse): Check[] {
   const sales = x.street_sales ?? [];
   const street = x.street ?? "its street";
   const out: Check[] = [];
-  out.push([seen || h.grade !== null, "Photos of the inside seen", seen ? (x.seen_note ?? "Read from the listing") : h.grade ? `You looked and graded it: ${lower((x.most_to_pay_levels ?? [])[AT[h.grade]]?.label ?? h.grade)}` : "Not seen yet"]);
+  out.push([seen || h.grade !== null || doneUp(h), "Photos of the inside seen", seen ? (x.seen_note ?? "Read from the listing") : h.grade ? `You looked and graded it: ${lower((x.most_to_pay_levels ?? [])[AT[h.grade]]?.label ?? h.grade)}` : doneUp(h) ? "You looked: already done up" : "Not seen yet"]);
   const unsure = !x.num || /confirm it with the agent|best reading/.test(text);
-  out.push([!unsure, "House number confirmed", !x.num ? "No house number on the listing" : unsure ? "The page does not show the number" : "Matches the records"]);
+  const number = answersOf(h).number;
+  out.push(number ? [true, "House number confirmed", `You read it: ${/^\d/.test(number) ? `No. ${number}` : number}`] : [!unsure, "House number confirmed", !x.num ? "No house number on the listing" : unsure ? "The page does not show the number" : "Matches the records"]);
   const best = bestSale(x);
   out.push([typeof x.done_up_value === "number" && sales.length >= 2 && !aboveStreet(x), "Its own street backs the value", best !== null ? `${sales.length} ${sales.length === 1 ? "sale" : "sales"} of this type on ${street} since 2022, the best at ${gbp(best)}` : `No sale of this type on ${street} since 2022`]);
-  if (isAuction(x)) out.push([false, "Legal pack read", "Not read yet"]);
-  out.push([Boolean(x.seen_note), "Still for sale", x.seen_note ? "On the page when it was read" : "Not checked"]);
+  const a = answersOf(h);
+  if (isAuction(x)) out.push(typeof a.premium === "number" ? [true, "Legal pack read", a.premium === 0 ? "You read it: no extra buyer's fees" : `You read it: ${gbp(a.premium)} more in buyer's fees`] : [false, "Legal pack read", "Not read yet"]);
+  const status = STATUS.find(([k]) => k === a.status)?.[1];
+  out.push(status ? [a.status === "yes", "Still for sale", `You checked: ${status.charAt(0).toLowerCase()}${status.slice(1)}`] : [Boolean(x.seen_note), "Still for sale", x.seen_note ? "On the page when it was read" : "Not checked"]);
   // A question the page left open (a different type or size from the records, a lease with no years, how it is built) is a check not done.
   const open = openQuestions(x);
   if (open.length > 0) out.push([false, "No open question on the page", open.map((q) => cap(shortly(q))).join(". ")]);
@@ -93,6 +147,7 @@ function headline(h: DeskHouse): string {
   // A question the photo read left open comes before any figure.
   const open = openQuestions(x);
   if (open.length > 0) return `Check first: ${shortly(open[0])}`;
+  if (doneUp(h)) return "You saw it already done up";
   if (isAuction(x)) { const c = levelOf(h).label === null ? null : ceilingOf(h); return c !== null ? `Bid up to ${gbp(c)}` : `Not seen: ceiling ${gbp(ends(levels).low)} to ${gbp(ends(levels).high)}`; }
   const p = profitAt(h);
   if (!p) return `Most to pay ${gbp(ends(levels).low)} to ${gbp(ends(levels).high)}`;
@@ -109,6 +164,7 @@ function claimOf(h: DeskHouse): string {
   const levels = x.most_to_pay_levels ?? [];
   const price = typeof x.price === "number" ? gbp(x.price) : "";
   if (typeof x.done_up_value !== "number" || levels.length === 0) return `${isAuction(x) ? "Guide" : "Asking"} ${price}. We do not stand behind a profit figure here: see why below.`;
+  if (doneUp(h)) return `${isAuction(x) ? "Guide" : "Asking"} ${price}. You saw it already done up, so no level of works applies and no profit is claimed.`;
   const open = openQuestions(x);
   const first = open.length > 0 ? ` Check first: ${open[0]}` : "";
   if (isAuction(x)) {
@@ -126,6 +182,95 @@ function claimOf(h: DeskHouse): string {
 
 function Ticks({ rows }: { rows: Check[] }) {
   return <ul className="ticks">{rows.map(([done, what, detail]) => <li key={what}><b className={done ? undefined : "no"}>{done ? "✓" : "—"}</b><span>{what}<div className="small">{detail}</div></span></li>)}</ul>;
+}
+
+/**
+ * Tap answers that may be several at once, or that wrap on a narrow screen: the segmented control's own track and chips,
+ * each chosen one drawn as its thumb is. `multi`: several may be chosen; otherwise one, and tapping it again takes it back.
+ */
+function Picks({ items, value, onChange, label, disabled }: { items: Choices; value: string[]; onChange: (id: string) => void; label: string; disabled?: boolean }) {
+  return (
+    <div className="chips seg many" role="group" aria-label={label}>
+      {items.map(([id, text]) => <button key={id} type="button" className="chip" aria-pressed={value.includes(id)} disabled={disabled} onClick={() => onChange(id)}>{text}</button>)}
+    </div>
+  );
+}
+
+/** The quick checks on the chosen house, with the desk's own figures at each level of works beside them. */
+function QuickChecks({ h, questions, busy, save }: { h: DeskHouse; questions: Question[]; busy: boolean; save: (body: Record<string, unknown>) => Promise<boolean> }) {
+  const x = h.lead;
+  const a = answersOf(h);
+  const typed = questions.filter((q) => q.input);
+  const shownTyped = () => Object.fromEntries(typed.map((q) => [q.k, a[q.k] === undefined ? "" : String(a[q.k])]));
+  const [draft, setDraft] = useState<Record<string, string>>(shownTyped);
+  const [seenAt, setSeenAt] = useState(h.checks?.at ?? null);
+  if (seenAt !== (h.checks?.at ?? null)) { setSeenAt(h.checks?.at ?? null); setDraft(shownTyped()); }
+  const dirty = typed.some((q) => (draft[q.k] ?? "").trim() !== (a[q.k] === undefined ? "" : String(a[q.k])));
+  const saveTyped = () => {
+    const body: Record<string, unknown> = {};
+    for (const q of typed) {
+      const v = (draft[q.k] ?? "").trim().replace(/^£/, "").replace(/,/g, "");
+      if (v === (a[q.k] === undefined ? "" : String(a[q.k]))) continue;
+      // A figure that is not a number is sent as written, so the runner refuses it (and says so) rather than taking the answer back.
+      body[q.k] = v === "" ? null : q.input === "number" && Number.isFinite(Number(v)) ? Number(v) : v;
+    }
+    return save(body);
+  };
+  const pick = (q: Question, id: string) => {
+    if (q.multi) {
+      const now = (a[q.k] as string[] | undefined) ?? [];
+      const next = now.includes(id) ? now.filter((f) => f !== id) : id === "none" ? ["none"] : [...now.filter((f) => f !== "none"), id];
+      return save({ [q.k]: next.length > 0 ? next : null });
+    }
+    return save({ [q.k]: a[q.k] === id ? null : id });
+  };
+  const profits = x.profit_levels ?? [];
+  const levels = x.most_to_pay_levels ?? [];
+  const shown = levelOf(h);
+  const rows = (levels.length > 0 ? levels : profits).map((l) => ({ label: l.label, works: l.works, profit: profits.find((p) => p.label === l.label)?.profit ?? null, most: levels.find((m) => m.label === l.label)?.max_price ?? null }));
+  const tally = quickTally(h);
+  return (
+    <div className="grid2">
+      <div>
+        <h3>Quick checks</h3>
+        <p className="small" style={{ marginTop: 6 }}>A minute on the listing{isAuction(x) ? " or the legal pack" : ""}. Each answer is saved as you tap.{questions.some((q) => q.k === "works") ? " The works it needs are chosen above." : ""} Anything else goes in your notes below.</p>
+        {questions.filter((q) => q.o).map((q) => (
+          <div key={q.k} style={{ marginTop: 14 }}>
+            <p style={{ marginBottom: 8 }}>{q.t}</p>
+            <Picks items={q.o ?? []} value={q.multi ? ((a[q.k] as string[] | undefined) ?? []) : typeof a[q.k] === "string" ? [a[q.k] as string] : []} onChange={(id) => void pick(q, id)} label={q.t} disabled={busy} />
+          </div>
+        ))}
+        {typed.length > 0 && (
+          <>
+            <div className="fields-grid" style={{ marginTop: 16 }}>
+              {typed.map((q) => (
+                <label key={q.k}>{q.t}
+                  <input type="text" inputMode={q.input === "number" ? "numeric" : "text"} value={draft[q.k] ?? ""} onChange={(e) => setDraft({ ...draft, [q.k]: e.target.value.slice(0, 20) })} />
+                  {q.hint && <span className="small">{q.hint}</span>}
+                </label>
+              ))}
+            </div>
+            <div className="actions" style={{ marginTop: 10 }}>
+              <button type="button" className="btn" disabled={busy || !dirty} onClick={() => void saveTyped()}>Save</button>
+              <span className="small">{dirty ? "Not saved yet." : ""}</span>
+            </div>
+          </>
+        )}
+        <p className="small" style={{ marginTop: 12 }}>{tally ? `${tally.done} of ${tally.of} answered.` : ""}{h.checks ? ` Saved at ${timeOf(h.checks.at)}.` : ""}</p>
+      </div>
+      {rows.length > 0 && (
+        <div className="inset">
+          <h3>What your answer means</h3>
+          <table><tbody>{rows.map((r) => (
+            <tr key={r.label} className={r.label === shown.label ? (shown.mine ? "hit mine" : "hit") : undefined}>
+              <td>{r.label}<div className="small">{hundreds(r.works)} of works</div></td>
+              <td style={{ whiteSpace: "normal" }}>{r.profit !== null && <span style={{ whiteSpace: "nowrap" }}>{money(r.profit)}</span>}<div className={r.profit !== null ? "small" : undefined}>{r.most !== null ? `${isAuction(x) ? "bid" : "pay"} up to ${gbp(r.most)}` : ""}</div></td>
+            </tr>))}</tbody></table>
+          <p className="small" style={{ marginTop: 10 }}>{doneUp(h) ? "You saw it already done up: none of these levels applies." : `The desk's own figures: the profit at ${gbp(x.price ?? 0)} and the most to ${isAuction(x) ? "bid" : "pay"}, at each level of works${x.fa ? `, on ${Math.round(x.fa)} m²` : ""}. A different answer is re-rated with the list.`}</p>
+        </div>
+      )}
+    </div>
+  );
 }
 
 /** The chosen house. `reload`: something about it was saved, so the list is read again. */
@@ -152,6 +297,8 @@ function DeskSheet({ h, reload, openFull }: { h: DeskHouse; reload: () => Promis
     return r.ok;
   };
   const grade = (level: Grade | "none") => act("grade", { level });
+  const answer = (body: Record<string, unknown>) => act("checks", body, "That answer could not be saved: check the figure.");
+  const questions = questionsOf(h);
 
   const auction = isAuction(x);
   const levels = x.most_to_pay_levels ?? [];
@@ -238,12 +385,15 @@ function DeskSheet({ h, reload, openFull }: { h: DeskHouse; reload: () => Promis
           )}
           <div className="actions" style={{ marginTop: 10 }}>
             <Seg items={GRADES} value={h.grade} onChange={(g) => void grade(g)} label="The works it needs" disabled={busy || levels.length === 0} watch={h.id} />
-            {h.grade && <button type="button" className="linkbtn" disabled={busy} onClick={() => void grade("none")}>Clear</button>}
+            {seen.length === 0 && !doneUp(h) && <button type="button" className="linkbtn" disabled={busy} onClick={() => void answer({ works: "done_up" })}>Already done up</button>}
+            {(h.grade || doneUp(h)) && <button type="button" className="linkbtn" disabled={busy} onClick={() => void (doneUp(h) ? answer({ works: null }) : grade("none"))}>Clear</button>}
           </div>
-          <p className="small" style={{ marginTop: 8 }}>{h.grade ? "The figures on this page are read at your grade." : seen.length > 0 ? "Choose one if you see it differently: the figures are then read at your grade." : "Until you choose, no profit is claimed: the table shows every level."}</p>
+          <p className="small" style={{ marginTop: 8 }}>{h.grade ? "The figures on this page are read at your grade." : doneUp(h) ? "You saw it already done up: no level of works applies, so no profit is claimed." : seen.length > 0 ? "Choose one if you see it differently: the figures are then read at your grade." : "Until you choose, no profit is claimed: the table shows every level."}</p>
         </div>
         <div><h3>Checked</h3><Ticks rows={checks} /></div>
       </div>
+
+      {questions && <QuickChecks h={h} questions={questions} busy={busy} save={answer} />}
 
       {(when || viewing || fees) && (
         <div>
@@ -305,12 +455,15 @@ export function Desk({ active, turn, changed, openFull, loaded, initial = null }
   }, [apply, fetchList, turn]);
   const reload = useCallback(async () => { apply(await fetchList()); changed(); }, [apply, fetchList, changed]);
 
-  const all = list?.houses ?? [];
+  // A 2 for profit is on the list only for its quick checks: it joins the rest once graded or decided, as any house does.
+  const everything = list?.houses ?? [];
+  const all = everything.filter((h) => h.lead.profit_rating >= 3 || h.grade !== null || h.decision !== null);
   if (list && !placed) {
     setPlaced(true);
     const linked = all.find((h) => h.id === initial);
     if (linked?.decision) setFilter(linked.decision === "interested" ? "short" : "passed");
-    else if (linked && (linked.lead.seen ?? []).length === 0) setFilter("unread");
+    else if (linked && (linked.lead.seen ?? []).length === 0 && !doneUp(linked)) setFilter("unread");
+    else if (!linked && everything.some((h) => h.id === initial)) setFilter("checks");
   }
   const read = (h: DeskHouse) => (h.lead.seen ?? []).length > 0;
   // Nothing open against it first, then the better rated, then the soonest auction, then the list's own order.
@@ -318,11 +471,15 @@ export function Desk({ active, turn, changed, openFull, loaded, initial = null }
   const ordered = [...all].sort((a, b) => Number(clear(b)) - Number(clear(a)) || b.lead.profit_rating - a.lead.profit_rating || auctionDay(a.lead) - auctionDay(b.lead) || a.lead.rank - b.lead.rank);
   // A house is finished once someone has seen inside: our reader, or the owner (who then says what works it needs).
   // One nobody has seen waits under "Needs your eyes": the listing is opened, looked at and graded, and it joins the rest.
-  const seenInside = (h: DeskHouse) => read(h) || h.grade !== null;
+  const seenInside = (h: DeskHouse) => read(h) || h.grade !== null || doneUp(h);
   const undecided = ordered.filter((h) => h.decision === null && seenInside(h));
   const waiting = ordered.filter((h) => h.decision === null && !seenInside(h));
+  // Quick checks: every undecided house that has them, those with checks still open first, in the list maker's own order.
+  const checking = everything.filter((h) => h.decision === null && questionsOf(h) !== null)
+    .sort((a, b) => Number(quickOpen(b)) - Number(quickOpen(a)) || quickGroup(a) - quickGroup(b) || auctionDay(a.lead) - auctionDay(b.lead) || a.lead.rank - b.lead.rank);
+  const checksOpen = checking.filter(quickOpen).length;
   const rows = filter === "short" ? ordered.filter((h) => h.decision === "interested") : filter === "passed" ? ordered.filter((h) => h.decision === "pass")
-    : filter === "unread" ? waiting : undecided.filter((h) => filter === "all" || isAuction(h.lead) === (filter === "auc"));
+    : filter === "unread" ? waiting : filter === "checks" ? checking : undecided.filter((h) => filter === "all" || isAuction(h.lead) === (filter === "auc"));
   const passed = all.filter((h) => h.decision === "pass").length;
   const short = all.filter((h) => h.decision === "interested").length;
 
@@ -341,10 +498,11 @@ export function Desk({ active, turn, changed, openFull, loaded, initial = null }
   const clean = undecided.filter(clear).length;
   const lede = problem ? problem : !list ? "Loading your desk…"
     : all.length === 0 ? "Nothing is on your desk yet."
-    : `${count(undecided.length)} ${undecided.length === 1 ? "house" : "houses"} seen inside${loaded ? `, from the list loaded on ${loaded}` : ""}: ${count(clean)} with nothing open against ${clean === 1 ? "it" : "them"}, ${count(undecided.length - clean)} to check first. ${count(short)} ${short === 1 ? "is" : "are"} on your shortlist.${waiting.length > 0 ? ` ${count(waiting.length)} more need your eyes: we could not see inside them.` : ""}`;
+    : `${count(undecided.length)} ${undecided.length === 1 ? "house" : "houses"} seen inside${loaded ? `, from the list loaded on ${loaded}` : ""}: ${count(clean)} with nothing open against ${clean === 1 ? "it" : "them"}, ${count(undecided.length - clean)} to check first. ${count(short)} ${short === 1 ? "is" : "are"} on your shortlist.${waiting.length > 0 ? ` ${count(waiting.length)} more need your eyes: we could not see inside them.` : ""}${checksOpen > 0 ? ` ${count(checksOpen)} ${checksOpen === 1 ? "has" : "have"} quick checks open.` : ""}`;
   const tally = !list ? "" : filter === "short" ? `${count(rows.length)} on your shortlist: the houses you marked worth a viewing.`
     : filter === "passed" ? `${count(rows.length)} marked not a deal.`
     : filter === "unread" ? `${count(rows.length)} we could not see inside. Open the listing, look, and choose the works: the house then joins your desk with its figures.`
+    : filter === "checks" ? `${count(checksOpen)} with quick checks open, ${count(rows.length - checksOpen)} answered: the houses rated 3, and the 2s a quick look could lift. A minute each on the listing or the legal pack.`
     : `${count(rows.length)} to vet. Nothing here is a deal until the checks on the right are done.`;
 
   if (!active) return null;
@@ -355,13 +513,14 @@ export function Desk({ active, turn, changed, openFull, loaded, initial = null }
         <section className="two">
           <div className="side">
             <div className="filters">
-              <Seg items={CHIPS} value={filter === "passed" ? null : filter} onChange={(f) => { setFilter(f); setPage(1); }} label="Which houses" watch={`${active}-${short}-${waiting.length}`} />
+              <Seg items={CHIPS} value={filter === "passed" || filter === "checks" ? null : filter} onChange={(f) => { setFilter(f); setPage(1); }} label="Which houses" watch={`${active}-${short}-${waiting.length}-${checksOpen}`} />
             </div>
             <div className="glass" style={{ padding: 10 }}>
               <div className="list" role="list">
                 {rows.length === 0 ? <p className="small" style={{ padding: 8 }}>{filter === "short" ? "Nothing on your shortlist yet. Mark a house worth a viewing and it comes here." : "No houses here."}</p>
                   : shownRows.map((h) => {
                     const c = checksOf(h);
+                    const t = filter === "checks" ? quickTally(h) : null;
                     const x = h.lead;
                     return (
                       <button key={h.id} type="button" className="row" role="listitem" aria-current={current?.id === h.id} onClick={() => choose(h.id)}>
@@ -370,7 +529,8 @@ export function Desk({ active, turn, changed, openFull, loaded, initial = null }
                           <span className="meta one"><span className={`pill ${isAuction(x) ? "w" : "g"}`}>{isAuction(x) ? "Auction" : "For sale"}</span>{typeof x.price === "number" ? `${isAuction(x) ? "Guide" : "Asking"} ${gbp(x.price)}` : cap(x.type)}</span>
                           <span className="meta">{headline(h)}</span>
                         </span>
-                        <span className="gain"><b>{c.filter((y) => y[0]).length}/{c.length}</b><i>checked</i></span>
+                        {t ? <span className="gain"><b>{t.done}/{t.of}</b><i>answered</i></span>
+                          : <span className="gain"><b>{c.filter((y) => y[0]).length}/{c.length}</b><i>checked</i></span>}
                       </button>
                     );
                   })}
@@ -383,7 +543,9 @@ export function Desk({ active, turn, changed, openFull, loaded, initial = null }
                 </div>
               )}
               {list.total > list.shown && <p className="small" style={{ margin: "6px 8px 4px" }}>The best {count(list.shown)} of {count(list.total)} are shown.</p>}
-              {filter === "passed" ? <p style={{ margin: "8px 8px 6px" }}><button type="button" className="linkbtn" onClick={() => { setFilter("all"); setPage(1); }}>Back to the houses to vet</button></p>
+              {/* The houses with quick checks, and those passed on, are opened from here, as the passed ones always were. */}
+              {filter !== "checks" && checksOpen > 0 && <p className="small" style={{ margin: "8px 8px 6px" }}>{count(checksOpen)} with quick checks open. <button type="button" className="linkbtn" style={{ fontSize: "inherit" }} onClick={() => { setFilter("checks"); setPage(1); }}>Show them</button></p>}
+              {filter === "passed" || filter === "checks" ? <p style={{ margin: "8px 8px 6px" }}><button type="button" className="linkbtn" onClick={() => { setFilter("all"); setPage(1); }}>Back to the houses to vet</button></p>
                 : passed > 0 && <p className="small" style={{ margin: "8px 8px 6px" }}>{count(passed)} marked not a deal. <button type="button" className="linkbtn" style={{ fontSize: "inherit" }} onClick={() => { setFilter("passed"); setPage(1); }}>Show them</button></p>}
             </div>
           </div>

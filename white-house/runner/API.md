@@ -587,6 +587,29 @@ A house for sale may carry, all optional: `profit_levels` (the profit at the pri
 
 Body `{ "level": "light" | "full" | "heavy" | "none" }` and nothing else. The works a person says the house needs: one a house, changed in place; `none` takes it back. Answers `{ grade: { level, at } | null }`. Whoever may approve gives it (the client; on a desk, the owner): anyone else is answered 403 `not_permitted`. It changes no figure: the screens read the lead's own levels at that grade. `GET /v1/property/houses/:id` now also answers `grade`. Events `grade_saved` and `grade_taken_back`, fixed words, no payload.
 
+### Quick checks  (added 7 Dec 2026, migration 0031)
+
+`GET /v1/property/desk` also lists any house for sale rated 2 for profit whose reason says `no house number`, `different size` or `no energy certificate` (a quick look could lift it), and any house with quick checks answered. Each house gains `checks: { answers, at } | null`, as does `GET /v1/property/houses/:id`.
+
+`POST /v1/property/houses/:id/checks`. Body: any of these by name, each kept with the answers already there; `null` takes one back:
+
+| Key | Answer |
+|---|---|
+| `status` | `yes`, `under_offer`, `gone` |
+| `works` | `done_up` only. It and a grade take each other's place: a grade removes it, it removes the grade |
+| `flags` | some of `tenant`, `cracks`, `non_standard`, `flat_roof`, or `["none"]` alone |
+| `number` | the house's number or name, up to 20 characters |
+| `m2` | 10 to 2000 (one decimal kept) |
+| `lease` | whole years, 0 to 999 |
+| `tenure` | `freehold`, `leasehold` |
+| `build` | `brick`, `non_standard`, `cant_tell` |
+| `structural` | `not_yet`, `minor`, `serious` |
+| `premium` | whole pounds, 0 to 1,000,000 |
+
+Anything else is 422. Answers `{ checks: { answers, at } | null }` (null once every answer is taken back). Whoever may approve gives them (on a desk, the owner); anyone else 403 `not_permitted`. Events `checks_saved` and `checks_taken_back`, fixed words, no payload. The free note is the house's own note (`POST /v1/property/houses/:id/note`).
+
+`GET /v1/property/checks`. The read-back, asked of the runner directly with its token and a member (`npm run export-checks`); the site never forwards it. `{ houses: [{ id, a, slug, address, postcode, market, profitRating, answers, note, at }] }`: every house with quick checks, a grade or a note, `answers.works` being the grade (`light`, `full`, `heavy`) or `done_up`. Read by anyone who may read the room. It carries the owner's own note words.
+
 ## The weekly summary
 
 Written by plain code (no model) on **Fridays at 08:00 in the tenant's time zone** (Europe/London), from the room's own rows: viewings first (see below), houses on the short list and new this week, the leads (how many, for sale and not, new this week, no longer on the list, and how many at each likely-to-sell rating and each profit rating), the client's decisions with the reasons for each pass, emails sent, approved in dry run, drafted and failed, letters likewise, and money spent on titles and post. Replies are "not known": the room never reads the client's mailbox. It names houses by address, and never carries an owner's name or address, an agent's email address, or the words of any email or letter.

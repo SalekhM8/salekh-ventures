@@ -25,7 +25,8 @@
     "outreach-settings": "node dist/outreach/admin-cli.js settings",
     "tickets": "node dist/chief/tickets-cli.js",
     "mail-consent": "node dist/mail-consent.js",
-    "import-leads": "node dist/import-leads.js"
+    "import-leads": "node dist/import-leads.js",
+    "export-checks": "node dist/export-checks.js"
   },
   "devDependencies": {
     "@types/mailparser": "3.9.0",

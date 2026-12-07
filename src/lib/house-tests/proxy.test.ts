@@ -87,7 +87,7 @@ const NOT_THE_CLIENTS: ["GET" | "POST", string][] = [
   ["GET", "v1/property/leads?market=on&market=off"], ["GET", "v1/property/leads?q=%3Cscript%3E"], ["GET", "v1/property/leads/counts/extra"], ["POST", "v1/property/pipeline"], ["GET", "v1/property/pipeline/extra"], ["POST", "v1/property/area"], ["POST", "v1/property/inbox"], ["GET", `v1/property/inbox/${ID}`],
   ["GET", `v1/property/houses/${ID}/replies`], ["GET", `v1/property/replies/${ID}`], ["POST", `v1/property/replies/${ID}/delete`], ["POST", "v1/property/replies"], ["GET", `v1/property/houses/${ID}/note`],
   // The desk is the owner's own, on the owner's own desk only.
-  ["GET", "v1/property/desk"], ["POST", `v1/property/houses/${ID}/grade`],
+  ["GET", "v1/property/desk"], ["POST", `v1/property/houses/${ID}/grade`], ["POST", `v1/property/houses/${ID}/checks`],
   ["GET", "v1/property/leads?sort=price"], ["GET", "v1/property/leads?ready=email"], ["GET", "v1/property/leads?sort=rank&sort=room"], ["GET", `v1/property/letter-batches/${ID}/decision`], ["POST", `v1/property/letter-batches/${ID}`],
 ];
 
@@ -250,7 +250,7 @@ test("the owner's own desk: the owner decides there, so the client's routes and 
   const ON_DESK: Identity = { ...OWNER, member: "55555555-5555-4555-8555-555555555555", tenant: "fixture-desk" };
   const env = { ...ENV, HOUSE_DESK_TENANT: "fixture-desk", HOUSE_MEMBERS: JSON.stringify([OWNER, OWNER_ON_CLIENT, CLIENT, ON_DESK]), WH_RUNNER_URL_FIXTURE_DESK: DESK_RUNNER, WH_API_TOKEN_FIXTURE_DESK: "fixture-desk-token-cccccccccccccccccccccccc" };
   const r = runners();
-  const DESK_PATHS: ["GET" | "POST", string][] = [["GET", "v1/property/desk"], ["POST", `v1/property/houses/${ID}/grade`]];
+  const DESK_PATHS: ["GET" | "POST", string][] = [["GET", "v1/property/desk"], ["POST", `v1/property/houses/${ID}/grade`], ["POST", `v1/property/houses/${ID}/checks`]];
   for (const [method, path] of [...DESK_PATHS, ...CLIENT_PATHS, ["POST", "v1/property/import?version=fixture-v1"] as ["POST", string], ["POST", "v1/property/area"] as ["POST", string]]) {
     const before = r.calls.length;
     const res = await ask(r, ON_DESK, method, path, { env });
@@ -262,6 +262,8 @@ test("the owner's own desk: the owner decides there, so the client's routes and 
   }
   // The desk's routes are nobody else's: not the owner's on a client's tenant, not a client's, not the owner's own house.
   for (const who of [OWNER_ON_CLIENT, CLIENT, OWNER]) for (const [method, path] of DESK_PATHS) assert.equal((await ask(r, who, method, path, { env })).status, 404, `${who.role} on ${who.tenant}: ${method} ${path}`);
+  // The read-back of the quick checks is asked of the runner directly, with its token: never through the site, not even on the desk.
+  for (const who of [ON_DESK, OWNER_ON_CLIENT, CLIENT, OWNER]) assert.equal((await ask(r, who, "GET", "v1/property/checks", { env })).status, 404, `${who.role} on ${who.tenant}: the read-back`);
   // The owner on a client's tenant still cannot decide for the client, desk or no desk.
   assert.equal((await ask(r, OWNER_ON_CLIENT, "POST", `v1/property/houses/${ID}/decision`, { env })).status, 404);
   // With no desk named, the same tenant is an ordinary client's tenant to the owner.

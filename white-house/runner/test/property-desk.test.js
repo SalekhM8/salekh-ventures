@@ -125,3 +125,104 @@ test("the desk's environment: no client's name or email, and only on a client's 
   assert.throws(() => deskFromEnv({ WH_PROPERTY_DESK: "1" }), /property-client service only/);
   assert.throws(() => deskFromEnv({ ...good, WH_PROPERTY_DESK: "true" }), /must be 1/);
 });
+
+// ---- Quick checks (7 Dec 2026): tap answers on a house, kept with it, and read back by the list's maker. ----
+
+const LIFTABLE_BASIS = "Would clear your return on the agent's size, but the listing has no house number, so nothing is checked against its records.";
+
+test("quick checks: answers saved by name and kept with those already there, each taken back with null; the decision-maker's own call", async () => {
+  const r = await room();
+  const other = await room();
+  const id = (await r.desk()).body.houses[0].id;
+  const checks = (body, o = { as: r.who }) => r.s.call("POST", `/v1/property/houses/${id}/checks`, body, o);
+  assert.equal((await r.house(id)).checks, null);
+  const first = await checks({ status: "yes", flags: ["tenant", "flat_roof"] });
+  assert.deepEqual([first.status, first.body], [200, { checks: { answers: { status: "yes", flags: ["tenant", "flat_roof"] }, at: "2026-12-02T10:00:00.000Z" } }]);
+  // A later answer is kept with the first; a typed one is tidied; one taken back is gone.
+  assert.equal((await checks({ number: " 12A ", m2: 84.26, lease: 95, premium: 0, tenure: "leasehold", build: "brick", structural: "minor" })).status, 200);
+  assert.deepEqual((await checks({ flags: null, status: "under_offer" })).body.checks.answers, { status: "under_offer", number: "12A", m2: 84.3, lease: 95, premium: 0, tenure: "leasehold", build: "brick", structural: "minor" });
+  assert.deepEqual((await r.house(id)).checks.answers.status, "under_offer");
+  const onDesk = (await r.desk()).body.houses.find((h) => h.id === id);
+  assert.deepEqual([onDesk.checks.answers.number, onDesk.checks.at], ["12A", "2026-12-02T10:00:00.000Z"]);
+  // Only the fixed answers, each of its own kind.
+  for (const bad of [{}, [], null, { colour: "red" }, { status: "maybe" }, { status: 1 }, { flags: [] }, { flags: ["none", "tenant"] }, { flags: ["tenant", "tenant"] }, { flags: "tenant" },
+    { number: "" }, { number: "x".repeat(21) }, { number: "<b>1</b>" }, { m2: 5 }, { m2: "84" }, { lease: 9.5 }, { lease: -1 }, { premium: 2_000_000 }, { premium: "1,500" }, { works: "light" }, { tenure: "commonhold" }]) {
+    assert.equal((await checks(bad)).status, 422, JSON.stringify(bad));
+  }
+  assert.equal((await checks({ status: "yes" }, { as: "owner" })).status, 403, "on a client's tenant the owner does not answer for the client");
+  assert.deepEqual([(await checks({ status: "yes" }, { as: null })).status, (await other.s.call("POST", `/v1/property/houses/${id}/checks`, { status: "yes" }, { as: other.who })).status, (await r.s.call("POST", "/v1/property/houses/not-an-id/checks", { status: "yes" })).status], [401, 404, 404]);
+  // Every answer taken back: the row is gone.
+  const all = Object.fromEntries(["status", "number", "m2", "lease", "premium", "tenure", "build", "structural"].map((k) => [k, null]));
+  assert.deepEqual((await checks(all)).body, { checks: null });
+  assert.deepEqual(await db.rows("select count(*)::int as n from property_checks where tenant_id = $1", [r.client.tenantId]), [{ n: 0 }]);
+  const events = await db.rows("select reason_code, payload from events where tenant_id = $1 and reason_code like 'checks%' order by created_at", [r.client.tenantId]);
+  assert.deepEqual(events.map((e) => e.reason_code), ["checks_saved", "checks_saved", "checks_saved", "checks_taken_back"]);
+  assert.ok(!JSON.stringify(events).includes("12A") && !JSON.stringify(events).includes("Fixture"), "no answer or address is in an event");
+});
+
+test("quick checks: 'already done up' and a grade of works take each other's place", async () => {
+  const r = await room({ desk: true, clientName: undefined, clientEmail: undefined });
+  const id = (await r.desk()).body.houses[0].id;
+  const checks = (body) => r.s.call("POST", `/v1/property/houses/${id}/checks`, body, { as: "owner" });
+  assert.equal((await r.grade(id, { level: "heavy" })).status, 200);
+  assert.equal((await checks({ works: "done_up", status: "yes" })).status, 200);
+  let one = (await r.desk()).body.houses.find((h) => h.id === id);
+  assert.deepEqual([one.grade, one.checks.answers], [null, { works: "done_up", status: "yes" }]);
+  assert.equal((await r.grade(id, { level: "light" })).status, 200);
+  one = (await r.desk()).body.houses.find((h) => h.id === id);
+  assert.deepEqual([one.grade, one.checks.answers], ["light", { status: "yes" }]);
+  // With nothing else answered, the grade leaves no empty row behind.
+  assert.equal((await checks({ status: null, works: "done_up" })).status, 200);
+  assert.equal((await r.grade(id, { level: "full" })).status, 200);
+  assert.deepEqual(await db.rows("select count(*)::int as n from property_checks where tenant_id = $1", [r.client.tenantId]), [{ n: 0 }]);
+});
+
+test("the desk's list carries a 2 that a quick look could lift, and any house with answers; not other 2s", async () => {
+  const r = await room({ desk: true, clientName: undefined, clientEmail: undefined });
+  const liftable = fixtureLead(30, { market: "on", profit_rating: 2, profit_basis: LIFTABLE_BASIS });
+  assert.equal((await r.s.call("POST", "/v1/property/leads/import", { version: "leads-v2", leads: [liftable] }, { as: "owner" })).status, 200);
+  const list = (await r.desk()).body;
+  assert.deepEqual([list.total, list.houses.map((h) => h.lead.profit_rating).sort()], [4, [2, 3, 3, 4]]);
+  assert.equal(list.houses.find((h) => h.lead.profit_rating === 2).lead.a, liftable.a);
+  assert.ok(list.houses.every((h) => h.checks === null));
+  // A plain 2 joins once it has answers.
+  const liftableId = list.houses.find((h) => h.lead.profit_rating === 2).id;
+  const plain = (await r.s.call("GET", "/v1/property/leads?market=on&per=200", undefined, { as: "owner" })).body.leads.find((l) => l.profitRating === 2 && l.id !== liftableId);
+  assert.equal((await r.s.call("POST", `/v1/property/houses/${plain.id}/checks`, { status: "gone" }, { as: "owner" })).status, 200);
+  assert.equal((await r.desk()).body.total, 5);
+});
+
+test("the read-back: every house with answers, a grade or a note, with all three, only with the token and a member; and the script that writes it", async () => {
+  const r = await room({ desk: true, clientName: undefined, clientEmail: undefined });
+  const [a, b, c] = (await r.desk()).body.houses;
+  assert.equal((await r.s.call("POST", `/v1/property/houses/${a.id}/checks`, { status: "yes", premium: 1500 }, { as: "owner" })).status, 200);
+  assert.equal((await r.grade(a.id, { level: "full" })).status, 200);
+  assert.equal((await r.s.call("POST", `/v1/property/houses/${b.id}/checks`, { works: "done_up" }, { as: "owner" })).status, 200);
+  assert.equal((await r.s.call("POST", `/v1/property/houses/${c.id}/note`, { note: "Fixture note: ask about the roof." }, { as: "owner" })).status, 200);
+  const got = await r.s.call("GET", "/v1/property/checks", undefined, { as: "owner" });
+  assert.equal(got.status, 200);
+  const by = new Map(got.body.houses.map((h) => [h.id, h]));
+  assert.deepEqual([got.body.houses.length, by.get(a.id).answers, by.get(b.id).answers, by.get(c.id).answers, by.get(c.id).note], [3, { status: "yes", premium: 1500, works: "full" }, { works: "done_up" }, {}, "Fixture note: ask about the roof."]);
+  assert.equal(by.get(a.id).a, a.lead.a);
+  assert.equal(by.get(a.id).slug, a.lead.a.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, ""));
+  assert.equal(by.get(a.id).at, "2026-12-02T10:00:00.000Z");
+  assert.deepEqual([(await r.s.call("GET", "/v1/property/checks", undefined, { as: null })).status, (await r.s.call("GET", "/v1/property/checks", undefined, { as: "owner", token: "wrong" })).status], [401, 401]);
+
+  // The script: this machine only unless told otherwise, the token from the environment, the file written whole.
+  const { exportChecks } = await import("../dist/export-checks.js");
+  const { mkdtempSync, readFileSync, existsSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const path = await import("node:path");
+  const out = path.join(mkdtempSync(path.join(tmpdir(), "wh-checks-")), "checks_answers.json");
+  const { CLIENT_TOKEN } = await import("./property-helpers.js");
+  const run = (over = {}) => exportChecks({ url: r.s.base, token: CLIENT_TOKEN, member: r.client.ownerId, out, now: () => new Date("2026-12-07T09:00:00Z"), ...over });
+  await assert.rejects(run({ url: "https://runner.example.test" }), /not this machine/);
+  await assert.rejects(run({ token: "" }), /WH_API_TOKEN is not set/);
+  await assert.rejects(run({ token: "wrong" }), /the runner answered 401\. Nothing was written/);
+  assert.equal(existsSync(out), false);
+  const done = await run();
+  assert.deepEqual(done, { houses: 3, checked: 1, graded: 2, noted: 1, out });
+  const file = JSON.parse(readFileSync(out, "utf8"));
+  assert.deepEqual([file.exportedAt, file.houses.length, file.houses.find((h) => h.id === a.id).answers.premium], ["2026-12-07T09:00:00.000Z", 3, 1500]);
+  assert.ok(!readFileSync(out, "utf8").includes(CLIENT_TOKEN), "the token is never in the file");
+});

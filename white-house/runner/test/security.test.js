@@ -14,7 +14,7 @@ const ALL_TABLES = [
   "prospects", "prospect_events", "suppressions", "fetched_pages", "prospect_competitors", "search_coverage", "enquiries",
   "call_outcomes", "followups", "owner_put_backs", "plans", "instructions", "instruction_updates",
   "properties", "property_decisions", "property_messages", "property_letters", "property_templates", "house_accounts", "house_signups", "property_settings", "property_notices",
-  "property_viewings", "property_lead_imports", "property_letter_batches", "property_replies", "property_notes", "property_grades",
+  "property_viewings", "property_lead_imports", "property_letter_batches", "property_replies", "property_notes", "property_grades", "property_checks",
 ];
 
 /** Two tenants, each with rows in every table. */
@@ -99,6 +99,8 @@ async function fill(w) {
   await h.admin.query(`insert into property_notes (tenant_id, business_id, property_id, note, updated_by) values ($1, $2, $3, 'fixture note', $4)`, [...t, house, w.ownerId]);
   // The desk (0030): the works a person says a house needs.
   await h.admin.query(`insert into property_grades (tenant_id, business_id, property_id, level, graded_by) values ($1, $2, $3, 'full', $4)`, [...t, house, w.ownerId]);
+  // Quick checks (0031): the answers a person gave on a house.
+  await h.admin.query(`insert into property_checks (tenant_id, business_id, property_id, answers, answered_by) values ($1, $2, $3, '{"status":"yes"}', $4)`, [...t, house, w.ownerId]);
 }
 
 before(async () => {
@@ -371,7 +373,7 @@ test("the migration runner applies each file once and notices an edited file", a
   const { migrate } = await import("../dist/migrate.js");
   assert.deepEqual(await migrate({ connectionString: adminUrl() }), []);
   const applied = await rows(h, "select name from schema_migrations order by name");
-  assert.equal(applied.length, 30);
+  assert.equal(applied.length, 31);
   assert.match(applied[0].name, /^0001_/);
   await h.admin.query("update schema_migrations set checksum = 'edited' where name = $1", [applied[7].name]);
   try {

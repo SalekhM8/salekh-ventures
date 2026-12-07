@@ -3,7 +3,8 @@
 //   one real runner set up as the owner's own desk (a Property room with no client: WH_PROPERTY_DESK=1) on a throwaway
 //   database, plus the site (a production build, `next start`), on 127.0.0.1. The made-up owner opens their desk, the
 //   leads are loaded by the runner's own script, and the desk's list, a grade, a decision and a note are done through
-//   the site as a browser would, and read back.
+//   the site as a browser would, and read back. Quick checks are answered through the site and read back with the
+//   runner's own script (npm run export-checks).
 //
 // Run from the repository root, after `npm run build` in white-house/runner, `npm run test:house` and `npx next build`:
 //
@@ -79,6 +80,11 @@ function fixtures() {
     fixtureLead(1, { market: "on", profit_rating: 3, ...evidence, ...read, price: 80000, price_kind: "auction guide", why: ["Auction: Wednesday 9 December 2026, Fixture Auctions.", "Viewing: Open viewing, a fixture time.", "Buyer's fees: A fixture charge of £1,800."] }),
     fixtureLead(2, { market: "on", profit_rating: 3, ...evidence, most_to_pay: 108000, price: 99000 }),
     fixtureLead(3, { market: "on", profit_rating: 3, done_up_value: 150000, most_to_pay: 90000, price: 85000 }),
+    // An auction lot nobody could see inside, its size the agent's own: its quick checks ask the works, the flags, the floor area and the legal pack.
+    fixtureLead(6, { market: "on", profit_rating: 3, ...evidence, price: 70000, price_kind: "auction guide", why: ["Auction: Thursday 17 December 2026, Fixture Auctions."],
+      cautions: ["Open question: we hold no energy certificate for this house, so the size is the agent's own figure. Check the floorplan before relying on the numbers."] }),
+    // A 2 that a quick look could lift: on the desk for its quick checks only.
+    fixtureLead(7, { market: "on", profit_rating: 2, num: "", profit_basis: "Would clear your return on the agent's size, but the listing has no house number, so nothing is checked against its records.", ...evidence, price: 90000 }),
     fixtureLead(4, { market: "on", profit_rating: 2, price: 120000 }),
     fixtureLead(5, { market: "on", profit_rating: 1, price: 140000 }),
   ];
@@ -147,10 +153,11 @@ async function main() {
     child.on("exit", (code) => resolve({ code, out }));
   });
   assert.equal(loaded.code, 0, loaded.out.slice(-600));
-  const wanted = fileLeads.filter((l) => l.market === "on" && l.profit_rating >= 3).length;
+  // Rated 3 or more, and the 2s a quick look could lift (the runner's own words).
+  const wanted = fileLeads.filter((l) => l.market === "on" && (l.profit_rating >= 3 || (l.profit_rating === 2 && /no house number|different size|no energy certificate/.test(l.profit_basis)))).length;
   const desk = (await api(me, "GET", "v1/property/desk")).json;
   assert.deepEqual([desk.total, desk.shown], [wanted, Math.min(wanted, 600)]);
-  step(`${fileLeads.length} leads loaded by the runner's script; the desk lists the ${wanted} for sale rated 3 or more for profit`);
+  step(`${fileLeads.length} leads loaded by the runner's script; the desk lists the ${wanted} for sale rated 3 or more for profit, or 2 and a quick look away`);
 
   const page = await http(me, "GET", "/house/property");
   assert.equal(page.status, 200);
@@ -175,6 +182,28 @@ async function main() {
     assert.equal((await api(me, "POST", `v1/property/houses/${first.id}/grade`, { level: "none" })).json.grade, null);
     assert.equal((await api(me, "POST", `v1/property/houses/${first.id}/grade`, { level: "full" })).status, 200);
     step("through the site, as the owner: a grade given, changed and taken back; a note; worth a viewing (in the pipeline); not a deal with its reason");
+
+    // Quick checks, through the site: tap answers on the unread auction lot, "already done up" on the 2, and the read-back.
+    const lot = again.houses.find((h) => h.lead.price_kind === "auction guide" && (h.lead.seen ?? []).length === 0);
+    const two = again.houses.find((h) => h.lead.profit_rating === 2);
+    assert.deepEqual((await api(me, "POST", `v1/property/houses/${lot.id}/checks`, { status: "yes", flags: ["flat_roof"] })).json.checks.answers, { status: "yes", flags: ["flat_roof"] });
+    assert.equal((await api(me, "POST", `v1/property/houses/${lot.id}/checks`, { colour: "red" })).status, 422);
+    assert.equal((await api(me, "POST", `v1/property/houses/${two.id}/checks`, { status: "under_offer", number: "7" })).status, 200);
+    assert.equal((await api(me, "GET", "v1/property/checks")).status, 404, "the read-back is never asked through the site");
+    const out = path.join(mkdtempSync(path.join(tmpdir(), "wh-e2e-checks-")), "checks_answers.json");
+    const pulled = await new Promise((resolve) => {
+      const child = spawn(process.execPath, ["dist/export-checks.js", "--url", `http://127.0.0.1:${deskPort}`, "--member", made.members.owner, "--out", out], { cwd: RUNNER, stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH ?? "", WH_API_TOKEN: DESK.token } });
+      let said = "";
+      child.stdout.on("data", (c) => { said += c; });
+      child.stderr.on("data", (c) => { said += c; });
+      child.on("exit", (code) => resolve({ code, said }));
+    });
+    assert.equal(pulled.code, 0, pulled.said);
+    assert.ok(!pulled.said.includes(DESK.token), "the token is never printed");
+    const file = JSON.parse(readFileSync(out, "utf8"));
+    const back = new Map(file.houses.map((h) => [h.id, h]));
+    assert.deepEqual([back.get(lot.id).answers, back.get(two.id).answers, back.get(first.id).answers.works, back.get(first.id).note], [{ status: "yes", flags: ["flat_roof"] }, { status: "under_offer", number: "7" }, "full", "A fixture note."]);
+    step("quick checks answered through the site, and read back by the runner's own script with its token (never printed); the read-back is not reachable through the site");
   }
   // The desk is the owner's own: an owner's session on the owner's own house is given nothing of it.
   const atHome = makeSession({ email: OPERATOR, member: null, tenant: "e2e-owner", role: "owner" }, { env: siteEnv });
@@ -220,6 +249,9 @@ async function main() {
       ["desk-04-for-sale-unread", null, pick((h) => h.lead.price_kind !== "auction guide" && (h.lead.seen ?? []).length === 0 && h.decision === null)],
       ["desk-05-auction-unread", null, pick((h) => h.lead.price_kind === "auction guide" && (h.lead.seen ?? []).length === 0 && h.decision === null)],
       ["desk-06-shortlisted", null, pick((h) => h.decision === "interested")],
+      // Quick checks: an unread lot with some answered, and a 2 a quick look could lift (the Quick checks list).
+      ["desk-10-quick-checks-lot", null, pick((h) => h.lead.price_kind === "auction guide" && (h.lead.seen ?? []).length === 0 && h.decision === null && h.checks)],
+      ["desk-11-quick-checks-list", null, pick((h) => h.lead.profit_rating === 2 && h.decision === null)],
     ];
     for (const [name, route, house] of shots) {
       if (!route && !house) continue;

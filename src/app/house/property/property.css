@@ -173,3 +173,7 @@
 @media print{.prop .noprint{display:none!important} .prop .deal{gap:14px} .prop .deal .sheet{padding:18px;gap:16px} .prop .glass,.prop .inset{box-shadow:none}}
 /* The room uses the ordinary pointer: the rest of the site's own pointer ring is put away here. */
 body:has(.prop) .pointer-events-none.fixed.mix-blend-difference{display:none!important}
+/* Quick checks on the Desk: tap answers that may be several at once, or wrap on a phone. The segmented control's own track and chips, each chosen one drawn as its thumb is. */
+.prop .seg.many{flex-wrap:wrap;gap:2px}
+.prop .seg.many .chip{padding:8px 14px}
+.prop .seg.many .chip[aria-pressed="true"]{background:#fff;box-shadow:var(--thumb)}

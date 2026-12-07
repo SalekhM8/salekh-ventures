@@ -233,6 +233,11 @@ export function createRunnerServer(options: ServerOptions = {}): Server {
         return answer(await p.desk(), ({ status: _s, ...rest }) => rest);
       case "POST houses/:id/grade":
         return answer(await p.saveGrade(id as string, body), (r) => ({ grade: (r as any).grade }));
+      case "POST houses/:id/checks":
+        return answer(await p.saveChecks(id as string, body), (r) => ({ checks: (r as any).checks }));
+      // The read-back of every quick check, grade and note (npm run export-checks). Never through the site.
+      case "GET checks":
+        return answer(await p.exportChecks(), (r) => ({ houses: (r as any).houses }));
       case "POST houses/:id/note":
         return answer(await p.saveNote(id as string, body), (r) => ({ note: (r as any).note }));
       case "POST replies/:id":

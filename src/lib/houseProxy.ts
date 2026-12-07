@@ -12,7 +12,7 @@
      the owner, on a client's tenant        read everything there; import the list; the letter wording; prepare
                                             drafts; the kill switch. Not the client's own decisions or approvals
      the owner, on their own desk           everything a client and an owner may do in a Property room (there is no
-                                            client there: the owner decides), the desk's own list, and a grade of works
+                                            client there: the owner decides), the desk's own list, a grade of works and quick checks
      a client                               their Property room and its leads, answers to their own approvals, their summaries
                                             and outputs, their own settings, and stopping everything. Nothing else
 
@@ -115,10 +115,11 @@ const OWNER_ON_CLIENT: Rule[] = [
   rule("POST", `v1/rooms/${ROOM}/run`),
 ];
 
-/** The owner's own desk: its list, and the works the owner says a house needs. */
+/** The owner's own desk: its list, the works the owner says a house needs, and the quick checks on it. */
 const DESK: Rule[] = [
   rule("GET", "v1/property/desk"),
   rule("POST", `v1/property/houses/${ID}/grade`),
+  rule("POST", `v1/property/houses/${ID}/checks`),
 ];
 
 const IMPORT = "v1/property/import";
