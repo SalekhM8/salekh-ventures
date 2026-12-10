@@ -8,7 +8,9 @@ import type { Lead } from "./leads.js";
  * so that one screen can show the evidence beside the figures and the person can say what they saw and decide.
  *
  *   - the desk's list     every house for sale on the list whose profit rating is 3 or more, and any house the
- *                         person has graded or marked as interested, whatever its rating. Best first. Read only
+ *                         person has graded or marked as interested, whatever its rating. Best first. Read only.
+ *                         Also (10 Dec 2026) every auction lot put back after it did not sell (its lead carries `unsold`),
+ *                         and each house rated 1 only because it needs up to 15% off (the offer list)
  *   - a grade             the level of works a person says the house needs: light, full or heavy. One a house,
  *                         changed in place, taken back with "none". It moves nothing by itself: the sheet's figures
  *                         are simply read at that level
@@ -30,6 +32,11 @@ export const DESK_SHOWN = 600;
 export const DESK_MIN_PROFIT = 3;
 /** A house rated 2 for profit is on the desk when a quick look could lift it: its reason says one of these. */
 export const LIFTABLE = "no house number|different size|no energy certificate";
+/**
+ * The offer list (10 Dec 2026): a house for sale rated 1 only because the asking price is a little high. Its reason is the list's own
+ * "Needs about N% off at a full refurbishment." (or "Photos read: it needs about N% off the asking price."), N at most 15.
+ */
+export const OFFER_BASIS = "^(Needs about|Photos read: it needs about) ([0-9]|1[0-5])% off";
 
 /** The quick checks: each answer's key and what it may be. Kept in step with the Desk's questions. */
 const CHOICES = {
@@ -38,6 +45,8 @@ const CHOICES = {
   tenure: ["freehold", "leasehold"],
   build: ["brick", "non_standard", "cant_tell"],
   structural: ["not_yet", "minor", "serious"],
+  /** An unsold lot (10 Dec 2026): an offer has gone in, or it was passed on. */
+  offer: ["offered", "passed"],
 } as const;
 export const FLAGS = ["tenant", "cracks", "non_standard", "flat_roof", "none"] as const;
 const AMOUNTS = { m2: { min: 10, max: 2000, whole: false }, lease: { min: 0, max: 999, whole: true }, premium: { min: 0, max: 1_000_000, whole: true } } as const;
@@ -131,8 +140,9 @@ export function createDesk(deps: PropertyDeps, room: { enter: () => Promise<Ente
            left join lateral (select decision, reason from property_decisions x where x.property_id = p.property_id order by x.created_at desc, x.property_decision_id desc limit 1) d on true
           where p.business_id = $1 and p.lead is not null and p.on_list and p.market = 'on'
             and (p.profit_rating >= $2 or g.level is not null or d.decision = 'interested' or c.property_id is not null
-                 or (p.profit_rating = $2 - 1 and p.lead ->> 'profit_basis' ~ $4))
-          order by p.lead_rank, p.address_key limit $3`, [e.floor.businessId, DESK_MIN_PROFIT, DESK_SHOWN, LIFTABLE])).rows;
+                 or (p.profit_rating = $2 - 1 and p.lead ->> 'profit_basis' ~ $4)
+                 or p.lead ? 'unsold' or (p.profit_rating = 1 and p.lead ->> 'profit_basis' ~ $5))
+          order by p.lead_rank, p.address_key limit $3`, [e.floor.businessId, DESK_MIN_PROFIT, DESK_SHOWN, LIFTABLE, OFFER_BASIS])).rows;
       const houses = rows.map((r): DeskHouse => ({
         id: r.property_id, address: r.address, postcode: r.postcode, listingUrl: r.listing_url ?? null, lead: r.lead as Lead,
         decision: r.decision ?? null, passReason: r.decision === "pass" ? (r.reason ?? null) : null, grade: (r.grade as Grade | null) ?? null, hasNote: r.has_note === true,

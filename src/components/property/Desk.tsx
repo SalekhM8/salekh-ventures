@@ -36,7 +36,7 @@ const auctionDay = (x: Lead) => { const t = Date.parse(/(\d{1,2} [A-Z][a-z]+ \d{
 const lineOf = (x: Lead, start: string) => (x.why ?? []).find((w) => w.startsWith(start)) ?? null;
 const bestSale = (x: Lead) => ((x.street_sales ?? []).length > 0 ? Math.max(...(x.street_sales ?? []).map((s) => s.p)) : null);
 /** Our done-up figure sits a quarter or more above anything its own street has sold for. */
-const aboveStreet = (x: Lead) => { const b = bestSale(x); return typeof x.done_up_value === "number" && b !== null && x.done_up_value >= 1.25 * b; };
+export const aboveStreet = (x: Lead) => { const b = bestSale(x); return typeof x.done_up_value === "number" && b !== null && x.done_up_value >= 1.25 * b; };
 const lower = (label: string) => (label === "Full refurbishment" ? "a full refurbishment" : label.toLowerCase());
 
 /** What the photo read left open: a different type or size from the records, a lease with no years given, how it is built. */
@@ -456,7 +456,8 @@ export function Desk({ active, turn, changed, openFull, loaded, initial = null }
   const reload = useCallback(async () => { apply(await fetchList()); changed(); }, [apply, fetchList, changed]);
 
   // A 2 for profit is on the list only for its quick checks: it joins the rest once graded or decided, as any house does.
-  const everything = list?.houses ?? [];
+  // An auction lot put back after it did not sell is on the Unsold tab, not here.
+  const everything = (list?.houses ?? []).filter((h) => !h.lead.unsold);
   const all = everything.filter((h) => h.lead.profit_rating >= 3 || h.grade !== null || h.decision !== null);
   if (list && !placed) {
     setPlaced(true);

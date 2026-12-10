@@ -87,6 +87,13 @@ function fixtures() {
     fixtureLead(7, { market: "on", profit_rating: 2, num: "", profit_basis: "Would clear your return on the agent's size, but the listing has no house number, so nothing is checked against its records.", ...evidence, price: 90000 }),
     fixtureLead(4, { market: "on", profit_rating: 2, price: 120000 }),
     fixtureLead(5, { market: "on", profit_rating: 1, price: 140000 }),
+    // An auction lot that did not sell, offered since at a price under our ceiling: on the Unsold tab only.
+    fixtureLead(8, { market: "on", profit_rating: 3, ...evidence, ...read, price: 100000, price_kind: "auction guide", why: ["Auction: Wednesday 9 December 2026, Fixture Auctions."],
+      cautions: ["A fixture caution about the legal pack."],
+      unsold: { auction_date: "2026-12-09", read_on: "2026-12-09", note: "lot page: 'Unsold, but is available at £100,000'", available: 100000, guide: 90000, ceiling: 108000, rating: 3,
+        level: "Full refurbishment", done_up: 180000, predicted: "2026-12-08T12:27", works: 28000, fees: 1800, room: 8000, room_pct: 7, matches: true, open_questions: [] } }),
+    // Rated 1 only because it needs 12% off: on the offer list.
+    fixtureLead(9, { market: "on", profit_rating: 1, profit_basis: "Needs about 12% off at a full refurbishment.", most_to_pay: 88000, price: 100000 }),
   ];
 }
 
@@ -154,14 +161,16 @@ async function main() {
   });
   assert.equal(loaded.code, 0, loaded.out.slice(-600));
   // Rated 3 or more, and the 2s a quick look could lift (the runner's own words).
-  const wanted = fileLeads.filter((l) => l.market === "on" && (l.profit_rating >= 3 || (l.profit_rating === 2 && /no house number|different size|no energy certificate/.test(l.profit_basis)))).length;
+  // 10 Dec 2026: also every auction lot put back after it did not sell, and each house rated 1 only for up to 15% off (the offer list).
+  const wanted = fileLeads.filter((l) => l.market === "on" && (l.profit_rating >= 3 || (l.profit_rating === 2 && /no house number|different size|no energy certificate/.test(l.profit_basis))
+    || l.unsold || (l.profit_rating === 1 && /^(Needs about|Photos read: it needs about) ([0-9]|1[0-5])% off/.test(l.profit_basis)))).length;
   const desk = (await api(me, "GET", "v1/property/desk")).json;
   assert.deepEqual([desk.total, desk.shown], [wanted, Math.min(wanted, 600)]);
-  step(`${fileLeads.length} leads loaded by the runner's script; the desk lists the ${wanted} for sale rated 3 or more for profit, or 2 and a quick look away`);
+  step(`${fileLeads.length} leads loaded by the runner's script; the desk lists the ${wanted} for sale rated 3 or more for profit, or 2 and a quick look away, or unsold at auction, or on the offer list`);
 
   const page = await http(me, "GET", "/house/property");
   assert.equal(page.status, 200);
-  for (const word of ["Desk", "Leads", "Pipeline", "Settings"]) assert.ok(page.text.includes(`>${word}<`), `the desk's room has a ${word} tab`);
+  for (const word of ["Desk", "Unsold", "Leads", "Pipeline", "Settings"]) assert.ok(page.text.includes(`>${word}<`), `the desk's room has a ${word} tab`);
   assert.ok(!page.text.includes(">Today<") && !page.text.includes(">Inbox<"), "and not the tabs of a client's room");
   assert.equal((await api(me, "POST", "v1/property/area", { area: "Sourcing desk" })).status, 200);
   step("the owner's desk opens with its own tabs; the room is named beside the wordmark");
@@ -204,7 +213,18 @@ async function main() {
     const back = new Map(file.houses.map((h) => [h.id, h]));
     assert.deepEqual([back.get(lot.id).answers, back.get(two.id).answers, back.get(first.id).answers.works, back.get(first.id).note], [{ status: "yes", flags: ["flat_roof"] }, { status: "under_offer", number: "7" }, "full", "A fixture note."]);
     step("quick checks answered through the site, and read back by the runner's own script with its token (never printed); the read-back is not reachable through the site");
+
+    // Unsold: buy now. A lot marked offered through the site, then passed, then cleared.
+    const sold = again.houses.find((h) => h.lead.unsold);
+    assert.ok(sold, "an unsold lot is on the desk's list");
+    assert.deepEqual((await api(me, "POST", `v1/property/houses/${sold.id}/checks`, { offer: "offered" })).json.checks.answers, { offer: "offered" });
+    assert.deepEqual((await api(me, "POST", `v1/property/houses/${sold.id}/checks`, { offer: "passed" })).json.checks.answers, { offer: "passed" });
+    assert.equal((await api(me, "POST", `v1/property/houses/${sold.id}/checks`, { offer: null })).json.checks, null);
+    assert.ok(again.houses.some((h) => h.lead.profit_rating === 1 && /% off/.test(h.lead.profit_basis)), "a house on the offer list is on the desk's list");
+    step("an unsold lot marked offered, then passed, then cleared, through the site; the offer list's house is there too");
   }
+  assert.equal((await http(me, "GET", "/house/property?tab=unsold")).status, 200);
+  step("the Unsold tab opens");
   // The desk is the owner's own: an owner's session on the owner's own house is given nothing of it.
   const atHome = makeSession({ email: OPERATOR, member: null, tenant: "e2e-owner", role: "owner" }, { env: siteEnv });
   assert.equal((await api(atHome, "GET", "v1/property/desk")).status, 404);
@@ -264,6 +284,9 @@ async function main() {
       await shoot("desk-09-deal-sheet", `/house/property/deal?house=${forDeal.id}`, [3600, 1900]);
     }
     await shoot("desk-07-leads-tab", "/house/property?tab=leads", [5200, 2400]);
+    await shoot("desk-12-unsold", "/house/property?tab=unsold", [16000, 11000]);
+    const unsoldDeal = pick((h) => h.lead.unsold?.matches && h.lead.unsold.available !== null && (h.lead.seen ?? []).length > 0);
+    if (unsoldDeal) await shoot("desk-13-unsold-deal-sheet", `/house/property/deal?house=${unsoldDeal.id}`, [3600, 1900]);
     await shoot("desk-08-pipeline", "/house/property?tab=pipeline", [2400, 1600]);
     proxy.close();
     step(`screenshots written to ${SHOTS}`);

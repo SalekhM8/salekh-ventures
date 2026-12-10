@@ -96,6 +96,18 @@ const onMarket = z.strictObject({
   seen_level: line(60).nullable().optional(),
   street: text(80).optional(),
   street_sales: z.array(z.strictObject({ d: z.string().regex(/^\d{4}-\d{2}$/, "a month is written 2026-12"), n: text(40), p: pounds })).max(8).optional(),
+  /**
+   * An auction lot that did not sell, put back on the list for 30 days after its sale (strategy/property/code/auctions/unsold.py).
+   * What happened (the auctioneer's own page, and the price it can be bought for now if the page states one) beside what was said
+   * before the sale (the last prediction written before the auction day: the ceiling, the rating, the level of works, the done-up
+   * value). `room` is the ceiling less the price now; `matches`: the lead it carries is the one the prediction was made from.
+   */
+  unsold: z.strictObject({
+    auction_date: day, read_on: day, note: text(300), available: pounds.positive().nullable(), guide: pounds.nullable(), ceiling: pounds.positive(),
+    rating, level: line(60).nullable(), done_up: pounds.nullable(), predicted: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, "a time is written 2026-12-08T12:27"),
+    works: pounds.nullable(), fees: pounds.nullable(), room: z.number().int().min(-1_000_000_000).max(1_000_000_000).nullable(), room_pct: z.number().int().min(-1000).max(100).nullable(),
+    matches: z.boolean(), open_questions: z.array(line(300)).max(5),
+  }).optional(),
 });
 
 const offMarket = z.strictObject({
@@ -121,7 +133,7 @@ const carriesContact = (value: string): boolean => EMAIL_IN_TEXT.test(value) || 
 
 /** Every sentence of a lead, to be looked through for a person's contact details. */
 function sentences(lead: Lead): string[] {
-  const lists = lead.market === "on" ? [lead.seen ?? [], lead.why ?? [], lead.cautions ?? [], [lead.seen_note ?? ""]] : [lead.signs, lead.cautions];
+  const lists = lead.market === "on" ? [lead.seen ?? [], lead.why ?? [], lead.cautions ?? [], [lead.seen_note ?? ""], [lead.unsold?.note ?? ""], lead.unsold?.open_questions ?? []] : [lead.signs, lead.cautions];
   return [lead.sell_basis, lead.profit_basis, lead.type, lead.done_up_from ?? "", ...lists.flat()];
 }
 

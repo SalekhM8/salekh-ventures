@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 
 export type Role = "client" | "owner";
-export type Tab = "desk" | "today" | "leads" | "inbox" | "pipeline" | "settings";
+export type Tab = "desk" | "unsold" | "today" | "leads" | "inbox" | "pipeline" | "settings";
 export interface Decision { decision: "interested" | "pass"; reason: string | null; at: string }
 export interface Viewing { id: string; at: string; how: "agent" | "open" | "owner"; status: "booked" | "done" | "cancelled" }
 export interface OpenItem { type: "email" | "letter"; id?: string; kind: string | null; status: string }
@@ -16,9 +16,18 @@ export interface Level { label: string; per_m2: number; works: number; max_price
 
 export interface ProfitLevel { label: string; works: number; profit: number; ret: number; low: number; high: number; stamp_duty: number; legal: number; selling: number; fees: number }
 export interface StreetSale { d: string; n: string; p: number }
+/**
+ * An auction lot that did not sell (strategy/property/code/auctions/unsold.py): what the auctioneer's page said after the sale, and the
+ * price it can be bought for now when the page states one, beside what we said in the last prediction before the auction day.
+ * `room`: the ceiling less the price now. `matches`: the lead carried is the one the prediction was made from.
+ */
+export interface Unsold {
+  auction_date: string; read_on: string; note: string; available: number | null; guide: number | null; ceiling: number; rating: number; level: string | null;
+  done_up: number | null; predicted: string; works: number | null; fees: number | null; room: number | null; room_pct: number | null; matches: boolean; open_questions: string[];
+}
 export type Grade = "light" | "full" | "heavy";
 /** The quick checks answered on a house, by name: see the Desk's questions. `works` is only ever "done_up" (a level of works is the grade). */
-export type CheckAnswers = Partial<{ status: string; works: "done_up"; flags: string[]; number: string; m2: number; lease: number; tenure: string; build: string; structural: string; premium: number }>;
+export type CheckAnswers = Partial<{ status: string; works: "done_up"; flags: string[]; number: string; m2: number; lease: number; tenure: string; build: string; structural: string; premium: number; offer: "offered" | "passed" }>;
 export interface Checks { answers: CheckAnswers; at: string }
 /** A house on the sourcing desk: its lead whole, and what the person has said about it. */
 export interface DeskHouse { id: string; address: string; postcode: string; listingUrl: string | null; lead: Lead; decision: "interested" | "pass" | null; passReason: string | null; grade: Grade | null; hasNote: boolean; checks?: Checks | null }
@@ -33,6 +42,8 @@ export interface Lead {
   price?: number; price_kind?: string; url?: string | null; lists?: string[]; days_on_market?: number | null; seen?: string[] | null; seen_note?: string | null; most_to_pay?: number | null; why?: string[];
   // The evidence a sourcing desk shows: the profit at the price at each level of works, which level the photos show, and the street's own sales.
   profit_levels?: ProfitLevel[]; seen_level?: string | null; street?: string; street_sales?: StreetSale[];
+  // An auction lot that did not sell, put back for 30 days after its sale.
+  unsold?: Unsold;
   // A house that is not.
   council?: string; band?: string; certificate_date?: string | null; last_sale?: string | null; signs?: string[];
 }

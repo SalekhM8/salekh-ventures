@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, Bar, count, Head, isId, place, Seg, type Answered, type InboxList, type LeadCounts, type Listing, type Role, type Tab } from "./common";
 import { Desk } from "./Desk";
+import { Unsold } from "./Unsold";
 import { Inbox } from "./Inbox";
 import { Leads } from "./Leads";
 import { Pipeline } from "./Pipeline";
@@ -46,7 +47,7 @@ export function PropertyRoom({ role: signedInAs, desk = false, tag = null, initi
   role: Role; desk?: boolean; tag?: string | null; initialTab?: Tab; initialPart?: Part; initialHouse?: string | null; initialBatch?: string | null; shortList?: boolean; ownerTools?: ReactNode;
 }) {
   const role: Role = desk ? "client" : signedInAs;
-  const [tab, setTab] = useState<Tab>(initialTab === "inbox" ? "inbox" : desk && initialTab === "desk" ? "desk" : isId(initialHouse) || isId(initialBatch) ? "leads" : initialTab);
+  const [tab, setTab] = useState<Tab>(initialTab === "inbox" ? "inbox" : desk && (initialTab === "desk" || initialTab === "unsold") ? initialTab : isId(initialHouse) || isId(initialBatch) ? "leads" : initialTab);
   // A house linked to on the Desk (?tab=desk&house=): it opens there, not on its full sheet.
   const deskHouse = desk && initialTab === "desk" && isId(initialHouse) ? initialHouse : null;
   const [part, setPart] = useState<Part>(initialPart);
@@ -94,7 +95,7 @@ export function PropertyRoom({ role: signedInAs, desk = false, tag = null, initi
   const leads = counts ? counts.total + counts.offList : 0;
   const ready = letters ?? counts?.next.find((x) => x.next === "Send a letter")?.n ?? 0;
   const places = counts ? counts.councils.map((c) => place(c.council)) : [];
-  const tabs: readonly (readonly [Tab, string])[] = desk ? [["desk", "Desk"], ["leads", "Leads"], ["pipeline", "Pipeline"], ["settings", "Settings"]]
+  const tabs: readonly (readonly [Tab, string])[] = desk ? [["desk", "Desk"], ["unsold", "Unsold"], ["leads", "Leads"], ["pipeline", "Pipeline"], ["settings", "Settings"]]
     : [["today", "Today"], ["leads", "Leads"], ["inbox", asking > 0 ? `Inbox ${count(asking)}` : "Inbox"], ["pipeline", "Pipeline"], ["settings", "Settings"]];
   const loaded = counts?.version ? new Date(counts.version.at).toLocaleDateString("en-GB", { day: "numeric", month: "long" }) : null;
   const lede = problem ? problem
@@ -109,6 +110,7 @@ export function PropertyRoom({ role: signedInAs, desk = false, tag = null, initi
         <Bar tag={listing?.area ?? tag}><Seg tabs items={tabs} value={tab} onChange={go} label="Views" /></Bar>
         {ownerTools}
         {desk && <Desk active={tab === "desk"} turn={turn} changed={changed} openFull={(id) => openHouse(id, true)} loaded={loaded} initial={deskHouse} />}
+        {desk && tab === "unsold" && <Unsold turn={turn} changed={changed} openFull={(id) => openHouse(id, true)} />}
         {tab === "leads" && <Head title="Leads">{lede}</Head>}
         {listing && !problem && (
           <Leads role={role} counts={counts} houses={houses} ratingsNote={listing.ratingsNote ?? null} dryRun={dryRun} active={tab === "leads"} turn={turn}

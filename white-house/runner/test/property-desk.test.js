@@ -226,3 +226,37 @@ test("the read-back: every house with answers, a grade or a note, with all three
   assert.deepEqual([file.exportedAt, file.houses.length, file.houses.find((h) => h.id === a.id).answers.premium], ["2026-12-07T09:00:00.000Z", 3, 1500]);
   assert.ok(!readFileSync(out, "utf8").includes(CLIENT_TOKEN), "the token is never in the file");
 });
+
+// ---- Unsold: buy now, and the offer list (10 Dec 2026). ----
+
+const UNSOLD = {
+  auction_date: "2026-12-09", read_on: "2026-12-09", note: "lot page: 'Unsold, but is available at £210,000'", available: 210000, guide: 200000, ceiling: 270000, rating: 4,
+  level: "Full refurbishment", done_up: 403000, predicted: "2026-12-08T12:27", works: 35200, fees: 1800, room: 60000, room_pct: 22, matches: true, open_questions: [],
+};
+
+test("an auction lot that did not sell is on the desk with what happened beside what was said before; a house rated 1 only for up to 15% off is too", async () => {
+  const r = await room({ desk: true, clientName: undefined, clientEmail: undefined });
+  const lot = fixtureLead(40, { market: "on", price_kind: "auction guide", price: 210000, profit_rating: 1, unsold: UNSOLD });
+  const offer = fixtureLead(41, { market: "on", profit_rating: 1, profit_basis: "Needs about 12% off at a full refurbishment." });
+  const tooFar = fixtureLead(42, { market: "on", profit_rating: 1, profit_basis: "Needs about 16% off at a full refurbishment." });
+  const twoReasons = fixtureLead(43, { market: "on", profit_rating: 1, profit_basis: "No house number on the listing, and it would need about 6% off." });
+  const send = (leads) => r.s.call("POST", "/v1/property/leads/import", { version: "leads-v2", leads }, { as: "owner" });
+  assert.equal((await send([lot, offer, tooFar, twoReasons])).status, 200);
+  const list = (await r.desk()).body;
+  const by = new Map(list.houses.map((h) => [h.lead.a, h]));
+  assert.deepEqual([by.get(lot.a)?.lead.unsold, by.has(offer.a), by.has(tooFar.a), by.has(twoReasons.a)], [UNSOLD, true, false, false]);
+  // The after-sale fields are checked as the rest of a lead is.
+  for (const [bad, why] of [[{ ...UNSOLD, buyer: "x" }, /buyer/], [{ ...UNSOLD, auction_date: "9 Dec" }, /2026-12-03/], [{ ...UNSOLD, ceiling: 0 }, /ceiling/], [{ ...UNSOLD, note: "Call 01234 567890" }, /telephone/]]) {
+    const refused = await send([fixtureLead(44, { market: "on", price_kind: "auction guide", unsold: bad })]);
+    assert.equal(refused.status, 422, JSON.stringify(bad).slice(0, 60));
+    assert.match(refused.body.reason, why);
+  }
+  assert.equal((await send([fixtureLead(45, { unsold: UNSOLD })])).status, 422, "a house not for sale has no auction result");
+  // Marked offered or passed, as a quick check; nothing else.
+  const id = by.get(lot.a).id;
+  const mark = (offerState) => r.s.call("POST", `/v1/property/houses/${id}/checks`, { offer: offerState }, { as: "owner" });
+  assert.deepEqual((await mark("offered")).body.checks.answers, { offer: "offered" });
+  assert.deepEqual((await mark("passed")).body.checks.answers, { offer: "passed" });
+  assert.equal((await mark("maybe")).status, 422);
+  assert.equal((await mark(null)).body.checks, null);
+});

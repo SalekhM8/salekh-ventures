@@ -16,9 +16,9 @@ export async function openRoom({ tab: asked = null, part = "settings", house = n
   const identity = mayUseLiveHouse((await cookies()).get(SESSION_COOKIE)?.value);
   if (!identity) redirect("/house/sign-in");
   if (identity.role === "pending") redirect("/house/pending");
-  // The owner's own desk opens on the Desk; every other room opens on its leads. Only the desk has a Desk tab.
+  // The owner's own desk opens on the Desk; every other room opens on its leads. Only the desk has a Desk tab, and an Unsold tab.
   const desk = identity.role === "owner" && identity.tenant === deskTenant(process.env);
-  const tab: Tab = asked === null || (asked === "desk" && !desk) ? (desk && !house && !batch ? "desk" : "leads") : asked;
+  const tab: Tab = asked === null || ((asked === "desk" || asked === "unsold") && !desk) ? (desk && !house && !batch ? "desk" : "leads") : asked;
   // The small word beside the wordmark is the client's area, when the owner has set one: the room reads it with its houses. Never the tenant's slug.
   if (identity.role === "client") return <PropertyRoom role="client" initialTab={tab} initialPart={part} initialHouse={house} initialBatch={batch} shortList={shortList} />;
   // The owner. Their own tenant has no Property room: they choose a client's.

@@ -42,12 +42,14 @@ export function DealSheet({ id }: { id: string }) {
     return <div className="wrap"><article className="glass sheet"><p>A deal sheet is made for a house whose photos have been read and whose figures we stand behind. This one is not there yet.</p></article></div>;
   }
   const auction = x.price_kind === "auction guide";
+  // An auction lot that did not sell: its price is the one the auctioneer's page gives since the sale.
+  const unsold = auction && x.unsold?.available === x.price;
   const district = detail.house.postcode.split(" ")[0];
   const allIn = x.price + p.stamp_duty + p.legal + p.works + p.fees + p.selling;
   const day = /(\d{1,2} [A-Z][a-z]+ \d{4})/.exec((x.why ?? []).find((w) => w.startsWith("Auction: ")) ?? "")?.[1] ?? null;
   const sales = x.street_sales ?? [];
   const rows: [string, string, boolean?][] = [
-    [auction ? "Purchase, at the guide price" : "Purchase, at the asking price", gbp(x.price)], ["Stamp duty", gbp(p.stamp_duty)], ["Legal", gbp(p.legal)], [`Works: ${level.label.toLowerCase()}`, gbp(p.works)],
+    [unsold ? "Purchase, at the price offered since the auction" : auction ? "Purchase, at the guide price" : "Purchase, at the asking price", gbp(x.price)], ["Stamp duty", gbp(p.stamp_duty)], ["Legal", gbp(p.legal)], [`Works: ${level.label.toLowerCase()}`, gbp(p.works)],
     ...(p.fees > 0 ? [["Buyer's fees at the auction", gbp(p.fees)] as [string, string]] : []),
     ["Selling costs", gbp(p.selling)], ["All in", gbp(allIn), true], ["Sale value, done up", gbp(x.done_up_value)], ["Profit", money(p.profit), true], ["Return on everything spent", `${Math.round(p.ret * 100)}%`],
   ];
@@ -68,14 +70,14 @@ export function DealSheet({ id }: { id: string }) {
       </nav>
       <header className="head">
         <h1>{KIND[x.type] ?? "House"} to refurbish, {district}</h1>
-        <p className="lede">About {Math.round(x.fa ?? 0)} m², postcode district {district}. {day ? `To be sold at auction on ${day}.` : "For sale now."} The full address{auction ? ", the legal pack and the viewing times are" : " and the agent's details are"} released when the sourcing agreement is signed.</p>
+        <p className="lede">About {Math.round(x.fa ?? 0)} m², postcode district {district}. {unsold ? `Not sold at its auction${day ? ` on ${day}` : ""}, and offered since at ${gbp(x.price)}.` : day ? `To be sold at auction on ${day}.` : "For sale now."} The full address{auction ? ", the legal pack and the viewing times are" : " and the agent's details are"} released when the sourcing agreement is signed.</p>
       </header>
       <article className="glass sheet">
-        <p className="claim">{auction ? "Guide" : "Asking"} {gbp(x.price)}. The most to pay for a 20% return is {gbp(level.max_price)}, and done up it should sell for about {gbp(x.done_up_value)}.</p>
+        <p className="claim">{unsold ? "Offered at" : auction ? "Guide" : "Asking"} {gbp(x.price)}. The most to pay for a 20% return is {gbp(level.max_price)}, and done up it should sell for about {gbp(x.done_up_value)}.</p>
         <div className="inset">
           <h3>The numbers</h3>
           <table><tbody>{rows.map(([k, v, bold]) => <tr key={k}><td>{bold ? <b>{k}</b> : k}</td><td>{bold ? <b>{v}</b> : v}</td></tr>)}</tbody></table>
-          <p className="small" style={{ marginTop: 10 }}>A cash purchase, twelve months from purchase to sale. Works at £{level.per_m2} a m² over {Math.round(x.fa ?? 0)} m². {auction ? `A guide is only where bidding starts: at ${gbp(level.max_price)} the same sums leave a 20% return, and above that they do not.` : `At ${gbp(level.max_price)} the same sums leave a 20% return.`}</p>
+          <p className="small" style={{ marginTop: 10 }}>A cash purchase, twelve months from purchase to sale. Works at £{level.per_m2} a m² over {Math.round(x.fa ?? 0)} m². {auction && !unsold ? `A guide is only where bidding starts: at ${gbp(level.max_price)} the same sums leave a 20% return, and above that they do not.` : `At ${gbp(level.max_price)} the same sums leave a 20% return.`}</p>
         </div>
         <div className="grid2" style={{ gap: 16 }}>
           <div className="inset">
