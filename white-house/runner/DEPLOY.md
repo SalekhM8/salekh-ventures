@@ -73,6 +73,8 @@ The server starts with no businesses on its master list. That is deliberate, and
 
 ## Not done: backups
 
+(10 Dec 2026: the desk's database `Postgres-l691` now has a nightly backup with a tried restore, see "Desk database backups" at the end. The owner's `Postgres` and Mike's `Postgres-8il1` still have none.)
+
 **There is no backup beyond whatever Railway's volume gives, and point-in-time recovery (BRIEF) is not confirmed.** Nothing in this code takes a backup: it has nowhere to put one. This is an open risk. What would close it: either Railway's own backups switched on for the Postgres service and a restore actually tried once, or an object store (a bucket) to which the runner writes a nightly `pg_dump`, with a restore tried once. Until then, a lost volume loses the master list, every suppression and the audit trail.
 
 ## Changing settings on the server
@@ -446,8 +448,22 @@ Carried out from this branch at commit ca204cf, after the owner's yes to the two
 - Leads: 4,237 loaded as `leads_2026-12-05`, counts match the file; area set to "Sourcing desk"; the desk lists 109 houses.
 - Site: `HOUSE_DESK_TENANT=desk`, `WH_RUNNER_URL_DESK`, `WH_API_TOKEN_DESK` added and `HOUSE_MEMBERS` given a third entry (the owner on `desk`); deployed with `vercel --prod`. The owner's and the first client's runners were not redeployed (still on the build before migration 0030; nothing asks them for the desk's routes).
 - A slip, put right before the deploy: a script step that failed was followed by the removal of `HOUSE_MEMBERS`, so the list was rebuilt from what is known (the owner on `salekh`, `mike` and `desk`) and checked with the site's own reader before it was set again. Any entry added by hand since 4 Dec would have been lost: there was none on record.
-- NOT done: backups for `Postgres-l691`; a look at the live room signed in as the owner (it needs his own sign-in link).
+- NOT done: a look at the live room signed in as the owner (it needs his own sign-in link). Backups for `Postgres-l691`: done 10 Dec 2026, see "Desk database backups" below.
 
 ## Quick checks on the desk  (added 7 Dec 2026)
 
 Migration 0031 (`property_checks`) is applied by the desk's runner on its next start from this branch. The site gains one route for the owner on the desk (`POST v1/property/houses/:id/checks`); the read-back `GET /v1/property/checks` is never forwarded by the site. Deploy the runner first, then the site: a site ahead of its runner shows the Desk as before and its quick-check answers fail with "not found" until the runner is up. Answers are read back with `strategy/property/clients/desk/pull_checks.sh` (token from `white-house/.env.railway.desk`, never printed) into `clients/desk/leads/checks_answers.json`. `e2e/desk-local.mjs` runs the whole path locally.
+
+## Desk database backups  (added 10 Dec 2026)
+
+**What runs.** worker-desk takes a `pg_dump` of the desk's database (`Postgres-l691`) every night at 00:45 Europe/London, before the 01:30 nightly reloads the desk (it catches up until noon if the worker was down). Script: `strategy/property/clients/desk/backup_db.sh` (on the worker volume; push after a change). Custom format, compressed: about 6 MB for 31,000 houses. Beside each dump, `desk_<date>_<time>.counts.txt` holds the exact row count of every table. The dump is read back (`pg_restore --list`) before it is kept. The worker keeps the newest 3 in `/data/property/backups/desk/` (volume is small). It will not start with less than twice the last dump plus 300 MB free.
+- The database address reaches the worker as the Railway reference variable `DESK_DATABASE_URL=${{Postgres-l691.DATABASE_URL}}` (private network). `start.sh` writes it to `/run/desk_db.env` (root only, off the volume, so `worker.sh pull` cannot fetch it) and takes it out of the jobs' environment. The image carries `postgresql-client-18` from the PostgreSQL apt repository (the server is 18.7; an older pg_dump refuses it).
+- By hand: `sh clients/desk/worker.sh backup` (back up now), `sh clients/desk/worker.sh status` (shows `backups` and `last_backup_queued`).
+
+**The Mac copy.** LaunchAgent `com.salekh.desk-backup-pull` (source `strategy/property/deploy/mac/`) runs `worker.sh backups` daily at 08:30 (on wake if asleep): copies the dumps into `strategy/property/backups/desk/` (git-ignored), keeps 14 days there. Its log: `strategy/property/backups/mac_pull.log`.
+
+**Restore tried, 10 Dec 2026.** The first dump (`desk_2026-12-10_1044.dump`) was restored into a throwaway local Postgres 18 (`pg_restore --no-owner --no-privileges`): no errors, all 50 tables' row counts equal to the counts taken at dump time, and equal to the live database queried afterwards (properties 30,971, on the list 30,446, events 108, lead imports 15, notices 9, members 1, migrations 31); a checksum over every property row (id, lead, rating) identical live and restored.
+
+**To restore for real (only with the owner's say-so; never over the live database without it).** Restore into a new database first and check it: `createdb desk_check; pg_restore -d desk_check --no-owner --no-privileges <dump>`, compare with the `.counts.txt`. To put it back on Railway: stop `runner-desk`, restore into a fresh database on `Postgres-l691` (or a new Postgres service) with `pg_restore --clean --if-exists` from a shell that reaches it (e.g. `railway ssh --service worker-desk`, which has pg_restore and the address), then start `runner-desk`, which reapplies its logins and grants at start. The dump holds no roles (their passwords are not copied anywhere).
+
+**Railway's own volume backups: not switched on.** The Railway CLI (4.30) has no backups command; the docs say they are set in the dashboard. Railway does them as snapshots of the volume (daily kept 6 days, weekly kept 27 days, monthly kept 89 days), billed as volume storage ($0.15/GB/month on the changed data only). Steps for the owner: railway.com → project `white-house` → service `Postgres-l691` → the Backups tab → Edit schedule → tick Daily and Weekly → Save; then "Back up now" once and check it appears. A Railway restore swaps the service onto a new volume and is staged for review: do not deploy a staged restore on the live desk without meaning to. If the tab says backups need a higher plan, the nightly dump above is the backup.
